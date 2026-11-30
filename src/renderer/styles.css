@@ -104,7 +104,32 @@ input, select, button, textarea { font-family: var(--font); font-size: 13px; }
 .prop-group-title.collapsible { cursor: pointer; user-select: none; }
 .prop-group-title.collapsible:hover { color: var(--text); }
 .tool-btn:hover { background: var(--bg-3); color: var(--text); }
-.tool-btn.active { background: var(--bg-4); color: var(--accent-2); border-color: #3a4a46; }
+.tool-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.tool-btn.active svg { color: #fff; }
+
+#toolbar-left.wrap-grid {
+  width: 148px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  justify-items: center;
+  align-content: start;
+}
+#toolbar-left.wrap-grid .tool-group-label { grid-column: 1 / -1; margin: 6px 0 1px; }
+
+/* ---------- Welcome ---------- */
+.welcome-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 6px 0 4px;
+}
+.welcome-card {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 14px 8px 12px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--bg-2); color: var(--text); cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+.welcome-card:hover { border-color: var(--accent); background: var(--bg-3); transform: translateY(-2px); }
+.wc-emoji { font-size: 30px; line-height: 1; }
+.wc-label { font-weight: 700; font-size: 13px; }
+.wc-desc { color: var(--text-dim); font-size: 10.5px; text-align: center; line-height: 1.35; min-height: 42px; }
 
 /* ---------- Viewport ---------- */
 #viewport-wrap { position: relative; flex: 1; min-width: 0; background: var(--bg-1); }

@@ -13,6 +13,7 @@ import { buildMechanicalClip, ANIMATION_PRESETS } from '../src/renderer/animatio
 import { generateTwoPoseClip } from '../src/renderer/animation/easy';
 import { Evaluator, Brush, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import { sculptStamp, buildAdjacency, prepareGeometryForSculpt } from '../src/renderer/sculpt/sculpt';
+import { createTemplate, TEMPLATES } from '../src/renderer/build/templates';
 
 let passed = 0;
 function check(name, fn) {
@@ -187,6 +188,39 @@ check('sculpture : 20 tampons au même point n’explosent pas le maillage', () 
   }
   assert.ok(maxDelta < 0.4, 'déplacement max = ' + maxDelta.toFixed(3) + ' (< rayon 0.4, pas d’explosion)');
   assert.ok(Number.isFinite(maxDelta), 'aucun NaN après 20 tampons');
+});
+
+check('modèles : épée fusionnée en un objet, voiture en pièces séparées', () => {
+  const objects = new Map();
+  const appMock = {
+    objects,
+    selection: [],
+    uniqueName: (n) => n,
+    pushHistory: () => {},
+    beginHistoryBatch: () => {},
+    endHistoryBatch: () => {},
+    addObject: (o) => objects.set(o.id, o),
+    removeObject: (id) => objects.delete(id),
+    select: (id) => { appMock.selection = [id]; },
+    clearSelection: () => { appMock.selection = []; },
+    emitChange: () => {},
+    markDirty: () => {},
+    getSelectedObjects: () => appMock.selection.map((id) => objects.get(id)).filter(Boolean)
+  };
+  assert.ok(TEMPLATES.length >= 7, 'au moins 7 modèles proposés');
+  const sword = createTemplate(appMock, 'epee');
+  assert.ok(sword && sword.mesh, 'épée créée');
+  assert.equal(objects.size, 1, 'épée = 1 objet fusionné, size = ' + objects.size);
+  const sg = sword.mesh.geometry;
+  const tris = sg.index ? sg.index.count / 3 : sg.attributes.position.count / 3;
+  assert.ok(tris > 100, 'épée a de la géométrie : ' + tris + ' triangles');
+  const car = createTemplate(appMock, 'voiture');
+  assert.ok(car && car.mesh, 'voiture créée');
+  assert.equal(objects.size, 9, 'épée (1) + voiture (8 pièces) = 9 objets, size = ' + objects.size);
+  for (const o of objects.values()) {
+    const g = o.mesh.geometry;
+    assert.ok(g.attributes.position && g.attributes.position.count > 0, 'géométrie valide pour ' + o.name);
+  }
 });
 
 check('sculpture : préparation automatique d’un cube non-indexé', () => {

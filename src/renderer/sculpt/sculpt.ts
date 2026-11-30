@@ -225,8 +225,8 @@ export function prepareGeometryForSculpt(geo: THREE.BufferGeometry): THREE.Buffe
 export class SculptEngine {
   readonly settings: SculptSettings = {
     brush: 'ajouter',
-    size: 0.35,
-    strength: 0.5,
+    size: 0.45,
+    strength: 0.35,
     symX: true,
     symY: false,
     symZ: false

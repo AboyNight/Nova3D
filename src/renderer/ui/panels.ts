@@ -18,6 +18,8 @@ import { EXPRESSIONS, setExpression, setMorph, getMorphValues, addFacialKey } fr
 import { icon } from './icons';
 import { el, openDialog, closeDialog, toast, confirmDialog, exportDialog } from './dialogs';
 import { startTutorial } from './tutorial';
+import { showWelcome } from './welcome';
+import { TEMPLATES, createTemplate } from '../build/templates';
 import type { CharacterParams, PointerInfo, PrimitiveParams } from '../core/types';
 import type { BrushId } from '../sculpt/sculpt';
 import { BRUSH_LABELS } from '../sculpt/sculpt';
@@ -283,12 +285,18 @@ const SHAPES: { id: PrimitiveParams['shape']; label: string; desc: string }[] = 
 function renderToolbar(app: App, sculpt: SculptEngineRef): void {
   const bar = document.getElementById('toolbar-left')!;
   bar.innerHTML = '';
+  bar.classList.toggle('wrap-grid', app.mode === 'construction' && app.submode === 'sculpter');
   if (app.mode === 'construction' && app.submode === 'construire') {
     bar.appendChild(toolBtn('select', 'select', "Choisir", "Cliquez sur un objet pour le choisir.", () => setActiveTool(app, 'select', sculpt)));
     bar.appendChild(toolBtn('move', 'move', "Bouger", "Tirez les flèches pour déplacer l'objet.", () => setActiveTool(app, 'move', sculpt)));
     bar.appendChild(toolBtn('rotate', 'rotate', "Tourner", "Tirez les cercles pour faire tourner l'objet.", () => setActiveTool(app, 'rotate', sculpt)));
     bar.appendChild(toolBtn('scale', 'scale', "Taille", "Tirez les cubes pour agrandir ou réduire.", () => setActiveTool(app, 'scale', sculpt)));
     bar.appendChild(toolBtn('extrude', 'extrude', "Étirer", "Cliquez sur une face puis tirez la souris pour l'étirer et créer du volume.", () => setActiveTool(app, 'extrude', sculpt)));
+
+    bar.appendChild(menuBtn('modeles', 'character', "Modèles", "Ajoute un objet tout fait, prêt à modifier : personnage, épée, voiture, robot…", TEMPLATES.map((t) => ({
+      icon: t.icon, label: t.label, desc: t.desc, toolId: 'tpl_' + t.id,
+      onClick: () => { const o = createTemplate(app, t.id); if (o) { setActiveTool(app, 'select', sculpt); app.ui?.refreshProperties(); } }
+    }))));
 
     bar.appendChild(menuBtn('formes', 'cube', "Formes", "Ajoute une forme de base dans la scène.", [
       { icon: 'cube', label: "Cube", desc: "Un bloc rectangulaire, la base de presque tout.", onClick: () => { const o = createPrimitive(app, 'cube'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
@@ -401,18 +409,21 @@ function renderToolbar(app: App, sculpt: SculptEngineRef): void {
       app.ui?.setModeUI();
     }));
   } else if (app.mode === 'animation') {
-    bar.appendChild(groupLabel('Outils'));
-    bar.appendChild(toolBtn('pose', 'pose', 'Sélection / Pose', 'Cliquez sur un objet ou un os pour le sélectionner, puis déplacez-le.', () => setActiveTool(app, 'pose', sculpt)));
+    bar.appendChild(groupLabel('Étape 1'));
+    bar.appendChild(toolBtn('prepare', 'bone', "1. Préparer", "Analyse l'objet, crée le squelette et calcule la peau animable.", () => prepareSelected(app)));
+    bar.appendChild(groupLabel('Étape 2'));
+    bar.appendChild(toolBtn('pose', 'pose', '2. Pose', 'Cliquez sur un os ou un objet, puis déplacez-le.', () => setActiveTool(app, 'pose', sculpt)));
+    bar.appendChild(menuBtn('presets', 'play', "2. Animations", "Applique une animation toute faite à l'objet sélectionné.", ANIMATION_PRESETS.map((p) => ({
+      icon: 'play', label: p.name, desc: "Applique l'animation « " + p.name + " ».", toolId: 'preset_' + p.id,
+      onClick: () => applyPreset(app, p.id)
+    }))));
+    bar.appendChild(groupLabel('Étape 3'));
+    bar.appendChild(groupLabel('▶ Lire en bas'));
+    bar.appendChild(groupLabel('Avancé'));
     bar.appendChild(toolBtn('paint', 'brush_smooth', 'Peindre les poids', "Peint l'influence des os sur la peau (réglages à droite).", () => {
       setActiveTool(app, 'paintWeights', sculpt);
       app.ui?.refreshProperties();
     }));
-    bar.appendChild(toolBtn('prepare', 'bone', "Préparer pour l'animation", "Analyse l'objet, crée le squelette et calcule le skinning.", () => prepareSelected(app)));
-    bar.appendChild(menuBtn('presets', 'play', "Animations", "Applique une animation toute faite à l'objet sélectionné.", ANIMATION_PRESETS.map((p) => ({
-      icon: 'play', label: p.name, desc: "Applique l'animation « " + p.name + " ».", toolId: 'preset_' + p.id,
-      onClick: () => applyPreset(app, p.id)
-    }))));
-    bar.appendChild(groupLabel('Mode'));
     bar.appendChild(toolBtn('backbuild', 'build', '← Construction', 'Revenir au mode Construction.', () => {
       app.setMode('construction');
       app.ui?.setModeUI();
@@ -1440,6 +1451,10 @@ function wireKeyboard(app: App, sculpt: SculptEngineRef): void {
       setActiveTool(app, 'rotate', sculpt);
     } else if (!ctrl && e.key.toLowerCase() === 's') {
       setActiveTool(app, 'scale', sculpt);
+    } else if (e.key === '[' || e.key === ']') {
+      const f = e.key === '[' ? 0.85 : 1.18;
+      sculpt.settings.size = Math.min(1.5, Math.max(0.05, sculpt.settings.size * f));
+      app.ui?.updateBrushHud();
     } else if (e.key === 'Escape') {
       closeDialog();
       app.clearSelection();
@@ -1483,7 +1498,10 @@ function wireAutosaveRecovery(app: App): void {
   if (!api) return;
   api.autosaveRead().then((content) => {
     api.autosaveClear();
-    if (!content) return;
+    if (!content) {
+      showWelcome(app);
+      return;
+    }
     const box = el('div', {},
       el('h2', {}, 'Récupération automatique'),
       el('div', { class: 'dialog-sub' }, 'Une sauvegarde automatique effectuée avant une fermeture inattendue a été trouvée. Voulez-vous la récupérer ?'),
