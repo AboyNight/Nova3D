@@ -85,6 +85,24 @@ input, select, button, textarea { font-family: var(--font); font-size: 13px; }
   font-size: 10px; font-family: var(--font); line-height: 1.1;
 }
 .tool-btn svg { width: 20px; height: 20px; }
+.tool-btn span { display: block; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-btn .caret { font-size: 7px; opacity: 0.7; margin-top: 1px; }
+.tool-dropdown {
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 6px; min-width: 240px; max-height: 80vh; overflow-y: auto;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.5); z-index: 300;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.tool-dd-item {
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  background: transparent; border: none; border-radius: 7px;
+  color: var(--text); cursor: pointer; padding: 8px 10px;
+  font-size: 13px; font-family: var(--font);
+}
+.tool-dd-item svg { width: 17px; height: 17px; flex-shrink: 0; color: var(--text-dim); }
+.tool-dd-item:hover { background: var(--bg-4); color: var(--accent-2); }
+.prop-group-title.collapsible { cursor: pointer; user-select: none; }
+.prop-group-title.collapsible:hover { color: var(--text); }
 .tool-btn:hover { background: var(--bg-3); color: var(--text); }
 .tool-btn.active { background: var(--bg-4); color: var(--accent-2); border-color: #3a4a46; }
 

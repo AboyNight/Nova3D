@@ -257,7 +257,7 @@ function refreshWeightViz(app: App): void {
 
 function toolBtn(id: string, iconName: string, label: string, desc: string, onClick: () => void): HTMLButtonElement {
   const b = el('button', { class: 'tool-btn', 'data-tool': id, 'data-tt-name': label, 'data-tt-desc': desc, title: label + ' — ' + desc });
-  b.innerHTML = icon(iconName);
+  b.innerHTML = icon(iconName) + '<span>' + label + '</span>';
   b.addEventListener('click', onClick);
   return b;
 }
@@ -284,90 +284,95 @@ function renderToolbar(app: App, sculpt: SculptEngineRef): void {
   const bar = document.getElementById('toolbar-left')!;
   bar.innerHTML = '';
   if (app.mode === 'construction' && app.submode === 'construire') {
-    bar.appendChild(groupLabel('Créer une forme'));
-    SHAPES.forEach((s) => {
-      bar.appendChild(toolBtn('shape_' + s.id, s.id, s.label, s.desc, () => {
-        const obj = createPrimitive(app, s.id);
-        app.select(obj.id);
-        setActiveTool(app, 'select', sculpt);
-      }));
-    });
-    bar.appendChild(groupLabel('Outils'));
-    bar.appendChild(toolBtn('select', 'select', 'Sélectionner', 'Cliquez sur un objet pour le choisir.', () => setActiveTool(app, 'select', sculpt)));
-    bar.appendChild(toolBtn('move', 'move', 'Déplacer', "Tirez les flèches pour déplacer l'objet.", () => setActiveTool(app, 'move', sculpt)));
-    bar.appendChild(toolBtn('rotate', 'rotate', 'Rotation', 'Tirez les cercles pour faire tourner l\'objet.', () => setActiveTool(app, 'rotate', sculpt)));
-    bar.appendChild(toolBtn('scale', 'scale', 'Redimensionner', 'Tirez les cubes pour agrandir ou réduire.', () => setActiveTool(app, 'scale', sculpt)));
-    bar.appendChild(toolBtn('extrude', 'extrude', 'Extruder une face', "Cliquez sur une face puis tirez la souris pour l'étirer et créer du volume.", () => setActiveTool(app, 'extrude', sculpt)));
-    bar.appendChild(groupLabel('Modifier'));
-    bar.appendChild(toolBtn('dup', 'duplicate', 'Dupliquer', 'Crée une copie exacte de la sélection.', () => applyToSelected(app, 'Duplication', (o) => { const c = duplicateObject(app, o); return !!c; })));
-    bar.appendChild(toolBtn('mirror', 'mirror', 'Symétrie', 'Crée une copie inversée comme dans un miroir.', () => applyToSelected(app, 'Symétrie', (o) => { const c = mirrorObject(app, o); return !!c; })));
-    bar.appendChild(toolBtn('smooth', 'smooth', 'Lisser', "Adoucit la surface de l'objet.", () => applyToSelected(app, 'Lissage', (o) => {
-      const mesh = editableMesh(o); if (!mesh) return false;
-      mesh.geometry = smoothGeometry(mesh.geometry, 1, 0.5);
-      if (o.kind === 'primitive') { o.kind = 'editable'; o.params = null; }
-      return true;
-    })));
-    bar.appendChild(toolBtn('round', 'smooth', 'Arrondir', 'Arrondit les angles en adoucissant fortement la forme.', () => applyToSelected(app, 'Arrondi', (o) => {
-      const mesh = editableMesh(o); if (!mesh) return false;
-      mesh.geometry = smoothGeometry(mesh.geometry, 2, 0.85);
-      if (o.kind === 'primitive') { o.kind = 'editable'; o.params = null; }
-      return true;
-    })));
-    bar.appendChild(toolBtn('subdiv', 'subdivide', 'Subdivision', 'Multiplie les détails du maillage (plus lisse, plus lourd).', () => subdivideSelected(app)));
-    bar.appendChild(toolBtn('solidify', 'extrude', 'Épaisseur', "Donne de l'épaisseur à une surface fine.", () => solidifyDialog(app)));
-    bar.appendChild(toolBtn('optimize', 'optimize', 'Optimiser', "Allège l'objet en réduisant le nombre de polygones.", () => applyToSelected(app, 'Optimisation', (o) => {
-      const mesh = editableMesh(o); if (!mesh) return false;
-      mesh.geometry = decimateByClustering(mesh.geometry, 0.05);
-      if (o.kind === 'primitive') { o.kind = 'editable'; o.params = null; }
-      return true;
-    })));
-    bar.appendChild(toolBtn('repair', 'settings', 'Réparer', 'Corrige les petits défauts de la géométrie.', () => applyToSelected(app, 'Réparation', (o) => {
-      const mesh = editableMesh(o); if (!mesh) return false;
-      mesh.geometry = repairGeometry(mesh.geometry);
-      return true;
-    })));
-    bar.appendChild(toolBtn('delete', 'trash', 'Supprimer', "Enlève l'objet de la scène.", () => {
-      if (app.selection.length > 0) deleteSelected(app);
-    }));
-    bar.appendChild(groupLabel('Assembler'));
-    bar.appendChild(toolBtn('merge', 'merge', 'Fusionner', 'Réunit plusieurs objets en un seul maillage.', () => {
-      if (app.getSelectedObjects().length < 2) { toast('Sélectionnez au moins deux objets (Maj+clic).', 'error'); return; }
-      const res = mergeSelected(app);
-      if (res) app.ui?.refreshProperties();
-    }));
-    bar.appendChild(toolBtn('union', 'merge', 'Fusionner les volumes', 'Soude vraiment deux formes en une seule (fusion géométrique).', () => tryCSG(app, () => csgUnion(app))));
-    bar.appendChild(toolBtn('subtract', 'subtract', 'Soustraire', 'Creuse le premier objet avec le deuxième (trou réel).', () => tryCSG(app, () => csgSubtract(app))));
-    bar.appendChild(toolBtn('intersect', 'intersect', 'Croiser', 'Garde uniquement la partie commune aux deux objets.', () => tryCSG(app, () => csgIntersect(app))));
-    bar.appendChild(toolBtn('cut', 'cut', 'Découper', "Coupe l'objet en deux selon un axe.", () => cutDialog(app)));
-    bar.appendChild(toolBtn('separate', 'separate', 'Séparer', "Détache les parties non connectées d'un objet.", () => applyToSelected(app, 'Séparation', (o) => {
-      if (o.kind === 'character') return false;
-      return separateComponents(app, o) > 0;
-    })));
-    bar.appendChild(groupLabel('Affichage'));
-    bar.appendChild(toolBtn('grid', 'plane', 'Grille', 'Affiche ou masque la grille du sol.', () => {
-      app.gridVisible = !app.gridVisible;
-      applyGridAxes(app);
-      renderToolbar(app, sculpt);
-    }));
-    bar.appendChild(toolBtn('axes', 'rotate', 'Axes', 'Affiche ou masque les axes X / Y / Z.', () => {
-      app.axesVisible = !app.axesVisible;
-      applyGridAxes(app);
-      renderToolbar(app, sculpt);
-    }));
-    const shadeNames: Record<string, string> = { filaire: 'Filaires', solide: 'Solide', materiaux: 'Matériaux', rendu: 'Aperçu rendu' };
-    bar.appendChild(toolBtn('shading', 'palette', "Mode d'affichage : " + shadeNames[app.shading], "Change le style d'affichage (filaires, solide, matériaux, rendu).", () => {
-      const order: ('filaire' | 'solide' | 'materiaux' | 'rendu')[] = ['filaire', 'solide', 'materiaux', 'rendu'];
-      app.shading = order[(order.indexOf(app.shading) + 1) % order.length];
-      applyShading(app);
-      renderToolbar(app, sculpt);
-    }));
-    bar.appendChild(groupLabel('Personnages'));
-    bar.appendChild(toolBtn('character', 'character', 'Créer un personnage', 'Ajoute un personnage humain complet, modifiable à droite.', () => {
+    bar.appendChild(toolBtn('select', 'select', "Choisir", "Cliquez sur un objet pour le choisir.", () => setActiveTool(app, 'select', sculpt)));
+    bar.appendChild(toolBtn('move', 'move', "Bouger", "Tirez les flèches pour déplacer l'objet.", () => setActiveTool(app, 'move', sculpt)));
+    bar.appendChild(toolBtn('rotate', 'rotate', "Tourner", "Tirez les cercles pour faire tourner l'objet.", () => setActiveTool(app, 'rotate', sculpt)));
+    bar.appendChild(toolBtn('scale', 'scale', "Taille", "Tirez les cubes pour agrandir ou réduire.", () => setActiveTool(app, 'scale', sculpt)));
+    bar.appendChild(toolBtn('extrude', 'extrude', "Étirer", "Cliquez sur une face puis tirez la souris pour l'étirer et créer du volume.", () => setActiveTool(app, 'extrude', sculpt)));
+
+    bar.appendChild(menuBtn('formes', 'cube', "Formes", "Ajoute une forme de base dans la scène.", [
+      { icon: 'cube', label: "Cube", desc: "Un bloc rectangulaire, la base de presque tout.", onClick: () => { const o = createPrimitive(app, 'cube'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Sphère", desc: "Une boule ronde.", onClick: () => { const o = createPrimitive(app, 'sphere'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Cylindre", desc: "Un tube plein, pour les colonnes et axes.", onClick: () => { const o = createPrimitive(app, 'cylinder'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Cône", desc: "Une pointe conique.", onClick: () => { const o = createPrimitive(app, 'cone'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Plan", desc: "Une plaque fine, pour le sol ou les murs.", onClick: () => { const o = createPrimitive(app, 'plane'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Tore", desc: "Un anneau.", onClick: () => { const o = createPrimitive(app, 'torus'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Capsule", desc: "Une pilule arrondie, pour les membres.", onClick: () => { const o = createPrimitive(app, 'capsule'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Tube", desc: "Un tube creux.", onClick: () => { const o = createPrimitive(app, 'tube'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Roue", desc: "Une roue avec pneu et jante.", onClick: () => { const o = createPrimitive(app, 'roue'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Panneau", desc: "Une plaque arrondie, pour carrosseries et écrans.", onClick: () => { const o = createPrimitive(app, 'panneau'); app.select(o.id); setActiveTool(app, 'select', sculpt); } },
+      { icon: 'cube', label: "Vase", desc: "Forme de révolution : vase, bouteille, pot.", onClick: () => { const o = createPrimitive(app, 'revolution'); app.select(o.id); setActiveTool(app, 'select', sculpt); } }
+    ]));
+
+    bar.appendChild(menuBtn('modifier', 'settings', "Modifier", "Outils de retouche de la forme.", [
+      { icon: 'duplicate', label: "Dupliquer", desc: "Crée une copie exacte de la sélection.", onClick: () => applyToSelected(app, "Duplication", (o) => { const c = duplicateObject(app, o); return !!c; }) },
+      { icon: 'mirror', label: "Symétrie", desc: "Crée une copie inversée comme dans un miroir.", onClick: () => applyToSelected(app, "Symétrie", (o) => { const c = mirrorObject(app, o); return !!c; }) },
+      { icon: 'smooth', label: "Lisser", desc: "Adoucit la surface de l'objet.", onClick: () => applyToSelected(app, "Lissage", (o) => {
+        const mesh = editableMesh(o); if (!mesh) return false;
+        mesh.geometry = smoothGeometry(mesh.geometry, 1, 0.5);
+        if (o.kind === 'primitive') { o.kind = 'editable'; o.params = null; }
+        return true;
+      }) },
+      { icon: 'smooth', label: "Arrondir", desc: "Arrondit les angles en adoucissant fortement la forme.", onClick: () => applyToSelected(app, "Arrondi", (o) => {
+        const mesh = editableMesh(o); if (!mesh) return false;
+        mesh.geometry = smoothGeometry(mesh.geometry, 2, 0.85);
+        if (o.kind === 'primitive') { o.kind = 'editable'; o.params = null; }
+        return true;
+      }) },
+      { icon: 'subdivide', label: "Ajouter des détails", desc: "Multiplie les détails du maillage (plus lisse, plus lourd).", onClick: () => subdivideSelected(app) },
+      { icon: 'extrude', label: "Épaisseur", desc: "Donne de l'épaisseur à une surface fine.", onClick: () => solidifyDialog(app) },
+      { icon: 'optimize', label: "Optimiser", desc: "Allège l'objet en réduisant le nombre de polygones.", onClick: () => applyToSelected(app, "Optimisation", (o) => {
+        const mesh = editableMesh(o); if (!mesh) return false;
+        mesh.geometry = decimateByClustering(mesh.geometry, 0.05);
+        if (o.kind === 'primitive') { o.kind = 'editable'; o.params = null; }
+        return true;
+      }) },
+      { icon: 'settings', label: "Réparer", desc: "Corrige les petits défauts de la géométrie.", onClick: () => applyToSelected(app, "Réparation", (o) => {
+        const mesh = editableMesh(o); if (!mesh) return false;
+        mesh.geometry = repairGeometry(mesh.geometry);
+        return true;
+      }) },
+      { icon: 'trash', label: "Supprimer", desc: "Enlève l'objet de la scène.", onClick: () => { if (app.selection.length > 0) deleteSelected(app); } }
+    ]));
+
+    bar.appendChild(menuBtn('assembler', 'merge', "Assembler", "Réunit, creuse ou découpe plusieurs objets.", [
+      { icon: 'merge', label: "Fusionner", desc: "Réunit plusieurs objets en un seul maillage.", onClick: () => {
+        if (app.getSelectedObjects().length < 2) { toast("Sélectionnez au moins deux objets (Maj+clic).", 'error'); return; }
+        const res = mergeSelected(app);
+        if (res) app.ui?.refreshProperties();
+      } },
+      { icon: 'merge', label: "Souder", desc: "Soude vraiment deux formes en une seule (fusion géométrique).", onClick: () => tryCSG(app, () => csgUnion(app)) },
+      { icon: 'subtract', label: "Creuser", desc: "Creuse le premier objet avec le deuxième (trou réel).", onClick: () => tryCSG(app, () => csgSubtract(app)) },
+      { icon: 'intersect', label: "Partie commune", desc: "Garde uniquement la partie commune aux deux objets.", onClick: () => tryCSG(app, () => csgIntersect(app)) },
+      { icon: 'cut', label: "Couper en deux", desc: "Coupe l'objet en deux selon un axe.", onClick: () => cutDialog(app) },
+      { icon: 'separate', label: "Séparer", desc: "Détache les parties non connectées d'un objet.", onClick: () => applyToSelected(app, "Séparation", (o) => {
+        if (o.kind === 'character') return false;
+        return separateComponents(app, o) > 0;
+      }) }
+    ]));
+
+    bar.appendChild(toolBtn('character', 'character', "Personnage", "Ajoute un personnage humain complet, modifiable à droite.", () => {
       const c = createCharacter(app);
       app.select(c.id);
     }));
-    bar.appendChild(groupLabel('Import'));
-    bar.appendChild(toolBtn('import', 'import', 'Importer un modèle', 'Ouvre un fichier GLB, glTF, OBJ ou FBX.', () => importPicker(app)));
+    bar.appendChild(toolBtn('import', 'import', "Importer", "Ouvre un fichier GLB, glTF, OBJ ou FBX.", () => importPicker(app)));
+
+    bar.appendChild(menuBtn('affichage', 'palette', "Affichage", "Grille, axes et style visuel.", [
+      { icon: 'plane', label: (app.gridVisible ? "\u2713 " : "") + "Grille du sol", desc: "Affiche ou masque la grille du sol.", onClick: () => {
+        app.gridVisible = !app.gridVisible;
+        applyGridAxes(app);
+        renderToolbar(app, sculpt);
+      } },
+      { icon: 'rotate', label: (app.axesVisible ? "\u2713 " : "") + "Axes X/Y/Z", desc: "Affiche ou masque les axes.", onClick: () => {
+        app.axesVisible = !app.axesVisible;
+        applyGridAxes(app);
+        renderToolbar(app, sculpt);
+      } },
+      { icon: 'palette', label: (app.shading === 'filaire' ? "\u2713 " : "") + "Style filaire", desc: "Montre les lignes du maillage.", onClick: () => { app.shading = 'filaire'; applyShading(app); renderToolbar(app, sculpt); } },
+      { icon: 'palette', label: (app.shading === 'solide' ? "\u2713 " : "") + "Style solide", desc: "Couleur unie, sans matériaux.", onClick: () => { app.shading = 'solide'; applyShading(app); renderToolbar(app, sculpt); } },
+      { icon: 'palette', label: (app.shading === 'materiaux' ? "\u2713 " : "") + "Style matériaux", desc: "Affiche les couleurs et matériaux.", onClick: () => { app.shading = 'materiaux'; applyShading(app); renderToolbar(app, sculpt); } },
+      { icon: 'palette', label: (app.shading === 'rendu' ? "\u2713 " : "") + "Style aperçu", desc: "Aperçu du rendu final.", onClick: () => { app.shading = 'rendu'; applyShading(app); renderToolbar(app, sculpt); } }
+    ]));
   } else if (app.mode === 'construction' && app.submode === 'sculpter') {
     bar.appendChild(groupLabel('Pinceaux'));
     (Object.keys(BRUSH_LABELS) as BrushId[]).forEach((id) => {
@@ -403,10 +408,10 @@ function renderToolbar(app: App, sculpt: SculptEngineRef): void {
       app.ui?.refreshProperties();
     }));
     bar.appendChild(toolBtn('prepare', 'bone', "Préparer pour l'animation", "Analyse l'objet, crée le squelette et calcule le skinning.", () => prepareSelected(app)));
-    bar.appendChild(groupLabel('Animations prédéfinies'));
-    ANIMATION_PRESETS.forEach((p) => {
-      bar.appendChild(toolBtn('preset_' + p.id, 'play', p.name, 'Applique l\'animation « ' + p.name + ' » à la sélection.', () => applyPreset(app, p.id)));
-    });
+    bar.appendChild(menuBtn('presets', 'play', "Animations", "Applique une animation toute faite à l'objet sélectionné.", ANIMATION_PRESETS.map((p) => ({
+      icon: 'play', label: p.name, desc: "Applique l'animation « " + p.name + " ».", toolId: 'preset_' + p.id,
+      onClick: () => applyPreset(app, p.id)
+    }))));
     bar.appendChild(groupLabel('Mode'));
     bar.appendChild(toolBtn('backbuild', 'build', '← Construction', 'Revenir au mode Construction.', () => {
       app.setMode('construction');
@@ -568,12 +573,52 @@ function sliderRow(label: string, min: number, max: number, step: number, value:
   return el('div', { class: 'prop-row' }, el('label', {}, label), range, val);
 }
 
-function propGroup(title: string): { group: HTMLElement; body: HTMLElement } {
+function propGroup(title: string, open = true): { group: HTMLElement; body: HTMLElement } {
   const group = el('div', { class: 'prop-group' });
-  group.appendChild(el('div', { class: 'prop-group-title' }, title));
+  const head = el('div', { class: 'prop-group-title collapsible' }, (open ? '▾ ' : '▸ ') + title) as HTMLElement;
   const body = el('div', {});
+  body.style.display = open ? '' : 'none';
+  head.addEventListener('click', () => {
+    const isOpen = body.style.display !== 'none';
+    body.style.display = isOpen ? 'none' : '';
+    head.textContent = (isOpen ? '▸ ' : '▾ ') + title;
+  });
+  group.appendChild(head);
   group.appendChild(body);
   return { group, body };
+}
+
+function menuBtn(id: string, iconName: string, label: string, desc: string, items: { icon?: string; label: string; desc?: string; toolId?: string; onClick: () => void }[]): HTMLButtonElement {
+  const b = el('button', { class: 'tool-btn menu-btn', 'data-tool': id, 'data-tt-name': label, 'data-tt-desc': desc, title: label + ' — ' + desc }) as HTMLButtonElement;
+  b.innerHTML = icon(iconName) + '<span>' + label + '</span><span class="caret">▾</span>';
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const existing = document.querySelector('.tool-dropdown');
+    if (existing) { existing.remove(); return; }
+    const dd = el('div', { class: 'tool-dropdown' }) as HTMLElement;
+    items.forEach((it) => {
+      const row = el('button', { class: 'tool-dd-item', 'data-tool': it.toolId || '', 'data-tt-name': it.label, 'data-tt-desc': it.desc || '', title: it.label + (it.desc ? ' — ' + it.desc : '') }) as HTMLButtonElement;
+      row.innerHTML = (it.icon ? icon(it.icon) : '') + '<span>' + it.label + '</span>';
+      row.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        dd.remove();
+        it.onClick();
+      });
+      dd.appendChild(row);
+    });
+    dd.style.position = 'fixed';
+    document.body.appendChild(dd);
+    const r = b.getBoundingClientRect();
+    dd.style.left = Math.min(r.right + 6, window.innerWidth - dd.offsetWidth - 10) + 'px';
+    dd.style.top = Math.max(8, Math.min(r.top, window.innerHeight - dd.offsetHeight - 10)) + 'px';
+    setTimeout(() => {
+      const close = (ev: Event) => {
+        if (!dd.contains(ev.target as Node)) { dd.remove(); document.removeEventListener('pointerdown', close); }
+      };
+      document.addEventListener('pointerdown', close);
+    }, 0);
+  });
+  return b;
 }
 
 function buttonRow(_app: App, panel: HTMLElement, buttons: { label: string; primary?: boolean; danger?: boolean; onClick: () => void }[]): void {
@@ -700,7 +745,7 @@ function renderCharacterSections(app: App, panel: HTMLElement, obj: NObject): vo
   });
   panel.appendChild(bodySection.group);
 
-  const faceSection = propGroup('Visage');
+  const faceSection = propGroup('Visage', false);
   CHAR_SLIDERS.filter((s) => s.face).forEach((s) => {
     faceSection.body.appendChild(sliderRow(s.label, s.min, s.max, s.step, params[s.key] as number, (v) => {
       (params[s.key] as number) = v;
@@ -709,7 +754,7 @@ function renderCharacterSections(app: App, panel: HTMLElement, obj: NObject): vo
   });
   panel.appendChild(faceSection.group);
 
-  const styleSection = propGroup('Cheveux, vêtements et couleurs');
+  const styleSection = propGroup('Cheveux, vêtements et couleurs', false);
   const mkSelect = (label: string, key: 'hair' | 'top' | 'bottom', options: string[]) => {
     const select = el('select', {}) as HTMLSelectElement;
     options.forEach((o) => {
@@ -802,7 +847,7 @@ function renderConstructionProperties(app: App, panel: HTMLElement): void {
   if (obj.kind === 'primitive' && obj.params) renderPrimitiveSection(app, panel, obj);
   if (obj.kind === 'character') renderCharacterSections(app, panel, obj);
   renderMaterialSection(app, panel, obj);
-  const { group, body } = propGroup('Actions');
+  const { group, body } = propGroup('Actions', false);
   panel.appendChild(group);
   buttonRow(app, body, [
     { label: 'Dupliquer', onClick: () => applyToSelected(app, 'Duplication', (o) => { const c = duplicateObject(app, o); return !!c; }) },
@@ -863,7 +908,7 @@ function renderRigSection(app: App, panel: HTMLElement, obj: NObject): void {
     }
   ]);
 
-  const paintSection = propGroup('Peinture des poids');
+  const paintSection = propGroup('Peinture des poids', false);
   const mkPaintBtn = (m: typeof paintMode, label: string) => {
     const b = el('button', { class: 'prop-btn' + (paintMode === m && app.activeTool === 'paintWeights' ? ' primary' : '') }, label) as HTMLButtonElement;
     b.style.flex = '1';
@@ -886,7 +931,7 @@ function renderRigSection(app: App, panel: HTMLElement, obj: NObject): void {
 
 function renderFacialSection(app: App, panel: HTMLElement): void {
   const values = getMorphValues(app);
-  const { group, body } = propGroup('Expressions du visage');
+  const { group, body } = propGroup('Expressions du visage', false);
   CHARACTER_MORPHS.forEach((name, i) => {
     body.appendChild(sliderRow(name, -1, 1, 0.02, values[i] ?? 0, (v) => setMorph(app, i, v)));
   });
@@ -910,7 +955,7 @@ function renderFacialSection(app: App, panel: HTMLElement): void {
 
 function renderMechanicalSection(app: App, panel: HTMLElement, obj: NObject): void {
   if (obj.skeletonRig) return;
-  const { group, body } = propGroup('Mouvement mécanique');
+  const { group, body } = propGroup('Mouvement mécanique', false);
   const mode = el('select', {},
     el('option', { value: 'rotation' }, 'Rotation continue'),
     el('option', { value: 'oscillation' }, 'Oscillation (aller-retour)'),

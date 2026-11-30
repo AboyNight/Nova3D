@@ -16,18 +16,18 @@ const STEPS: TutStep[] = [
   },
   {
     title: '1. Créer une forme',
-    text: "Dans la barre de gauche, cliquez sur « Cube ». La forme apparaît immédiatement au centre de la scène.",
+    text: "Dans la barre de gauche, cliquez sur « Formes » puis choisissez « Cube ». La forme apparaît immédiatement au centre de la scène.",
     selector: '#toolbar-left',
     before: (app) => { app.setSubmode('construire'); app.activeTool = 'select'; app.ui?.setModeUI(); }
   },
   {
     title: '2. Déplacer la forme',
-    text: "Sélectionnez la forme, puis choisissez l'outil « Déplacer » et tirez sur les flèches colorées. Les outils Rotation et Redimensionner fonctionnent pareil.",
+    text: "Sélectionnez la forme, puis choisissez l'outil « Bouger » et tirez sur les flèches colorées. Les outils Tourner et Taille fonctionnent pareil.",
     selector: '#toolbar-left'
   },
   {
     title: '3. Extruder une face',
-    text: "Activez l'outil « Extruder », cliquez sur une face du cube puis tirez la souris : la face s'étire pour créer du volume !",
+    text: "Activez l'outil « Étirer », cliquez sur une face du cube puis tirez la souris : la face s'étire pour créer du volume !",
     selector: '#toolbar-left'
   },
   {
