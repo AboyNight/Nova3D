@@ -30,305 +30,110 @@ export interface SculptSettings {
   symZ: boolean;
 }
 
-export class SculptEngine {
-  settings: SculptSettings = {
-    brush: 'ajouter',
-    size: 0.35,
-    strength: 0.5,
-    symX: true,
-    symY: false,
-    symZ: false
+export function sculptStamp(
+  geo: THREE.BufferGeometry,
+  centerLocal: THREE.Vector3,
+  radius: number,
+  brush: BrushId,
+  strength: number,
+  mirror: 'none' | 'x' | 'y' | 'z',
+  adjacency: number[][],
+  displace?: THREE.Vector3,
+  skip?: (i: number) => boolean
+): void {
+  const pos = geo.attributes['position'] as THREE.BufferAttribute;
+  const nor = geo.attributes['normal'] as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  const avgN = new THREE.Vector3();
+  let nCount = 0;
+  for (let i = 0; i < pos.count; i++) {
+    if (skip && skip(i)) continue;
+    v.fromBufferAttribute(pos, i);
+    if (v.distanceTo(centerLocal) < radius) {
+      avgN.fromBufferAttribute(nor, i);
+      if (mirror === 'x') avgN.x *= -1; else if (mirror === 'y') avgN.y *= -1; else if (mirror === 'z') avgN.z *= -1;
+      nCount++;
+    }
+  }
+  if (nCount > 0) avgN.divideScalar(nCount).normalize();
+
+  const flip = (vec: THREE.Vector3): THREE.Vector3 => {
+    if (mirror === 'x') vec.x *= -1; else if (mirror === 'y') vec.y *= -1; else if (mirror === 'z') vec.z *= -1;
+    return vec;
   };
 
-  private stroking = false;
-  private target: THREE.Mesh | null = null;
-  private lastStamp = new THREE.Vector3(1e9, 1e9, 1e9);
-  private grabDelta = new THREE.Vector3();
-  private cursor: THREE.Mesh;
-  private mirrorMaps = new Map<string, Int32Array>();
+  for (let i = 0; i < pos.count; i++) {
+    if (skip && skip(i)) continue;
+    v.fromBufferAttribute(pos, i);
+    const d = v.distanceTo(centerLocal);
+    if (d > radius) continue;
+    const t = 1 - d / radius;
+    const falloff = t * t * (3 - 2 * t);
+    const nrm = flip(new THREE.Vector3().fromBufferAttribute(nor, i));
+    const amt = falloff * strength * radius;
 
-  constructor(private app: App) {
-    const ring = new THREE.RingGeometry(0.9, 1, 40);
-    this.cursor = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0x7c5cff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }));
-    this.cursor.renderOrder = 20;
-    this.cursor.visible = false;
-    app.overlayRoot.add(this.cursor);
-  }
-
-  private mirrorMap(mesh: THREE.Mesh): Int32Array {
-    const cached = this.mirrorMaps.get(mesh.geometry.uuid);
-    if (cached) return cached;
-    const pos = mesh.geometry.attributes['position'] as THREE.BufferAttribute;
-    const count = pos.count;
-    const map = new Int32Array(count).fill(-1);
-    const cell = 0.002;
-    const table = new Map<string, number[]>();
-    for (let i = 0; i < count; i++) {
-      const key = `${Math.round(pos.getX(i) / cell)}_${Math.round(pos.getY(i) / cell)}_${Math.round(pos.getZ(i) / cell)}`;
-      let bucket = table.get(key);
-      if (!bucket) { bucket = []; table.set(key, bucket); }
-      bucket.push(i);
-    }
-    for (let i = 0; i < count; i++) {
-      const key = `${Math.round(-pos.getX(i) / cell)}_${Math.round(pos.getY(i) / cell)}_${Math.round(pos.getZ(i) / cell)}`;
-      const bucket = table.get(key);
-      if (bucket) {
-        let best = -1;
-        let bestD = Infinity;
-        const mx = -pos.getX(i), my = pos.getY(i), mz = pos.getZ(i);
-        for (const j of bucket) {
-          const d = (pos.getX(j) - mx) ** 2 + (pos.getY(j) - my) ** 2 + (pos.getZ(j) - mz) ** 2;
-          if (d < bestD) { bestD = d; best = j; }
+    switch (brush) {
+      case 'ajouter':
+      case 'retirer': {
+        const dir = brush === 'ajouter' ? 1 : -1;
+        const dirV = nrm.lengthSq() > 1e-10 ? nrm.clone().lerp(avgN, 0.5).normalize() : avgN;
+        v.addScaledVector(dirV, dir * amt * 0.05);
+        break;
+      }
+      case 'gonfler':
+        v.addScaledVector(avgN, amt * 0.06);
+        break;
+      case 'creuser':
+        v.addScaledVector(avgN, -amt * 0.07);
+        break;
+      case 'lisser': {
+        const nb = adjacency[i];
+        if (nb && nb.length > 0) {
+          const avg = new THREE.Vector3();
+          for (const j of nb) avg.add(new THREE.Vector3().fromBufferAttribute(pos, j));
+          avg.divideScalar(nb.length);
+          v.lerp(avg, falloff * strength * 0.55);
         }
-        if (bestD < cell * cell * 4) map[i] = best;
+        break;
       }
-    }
-    this.mirrorMaps.set(mesh.geometry.uuid, map);
-    return map;
-  }
-
-  invalidateCaches(): void {
-    this.mirrorMaps.clear();
-  }
-
-  beginStroke(info: PointerInfo): boolean {
-    if (this.app.mode !== 'construction' || this.app.submode !== 'sculpter') return false;
-    const { hits } = this.app.raycastFromEvent(info.event);
-    const hit = hits.find((h) => (h.object as THREE.Mesh).isMesh && !h.object.userData['isBoneProxy']);
-    if (!hit) return false;
-    const obj = this.resolveObject(hit.object);
-    const mesh = hit.object as THREE.Mesh;
-    if (!obj || !mesh) return false;
-    if (mesh.geometry.attributes['position'].count < 300) {
-      this.app.ui?.refreshProperties();
-      this.showToast("Ce modèle n'a pas assez de détails pour être sculpté. Utilisez « Ajouter des détails » d'abord.");
-      return true;
-    }
-    this.target = mesh;
-    this.stroking = true;
-    this.lastStamp.set(1e9, 1e9, 1e9);
-    this.grabDelta.set(0, 0, 0);
-    this.snapshot(mesh);
-    this.stamp(mesh, hit.point, info);
-    return true;
-  }
-
-  moveStroke(info: PointerInfo): boolean {
-    if (!this.stroking || !this.target) {
-      this.updateCursor(info);
-      return false;
-    }
-    const { raycaster } = this.app.raycastFromEvent(info.event);
-    const hits = raycaster.intersectObject(this.target, false);
-    if (hits.length === 0) return true;
-    const hit = hits[0];
-    if (hit.point.distanceTo(this.lastStamp) > this.settings.size * 0.25) {
-      this.stamp(this.target, hit.point, info);
-    }
-    this.updateCursor(info);
-    return true;
-  }
-
-  endStroke(): boolean {
-    if (!this.stroking) return false;
-    this.stroking = false;
-    const mesh = this.target;
-    this.target = null;
-    if (mesh) {
-      mesh.geometry.computeVertexNormals();
-      this.app.pushHistory('Sculpture : ' + BRUSH_LABELS[this.settings.brush].name);
-    }
-    return true;
-  }
-
-  private resolveObject(o: THREE.Object3D): NObject | null {
-    let cur: THREE.Object3D | null = o;
-    while (cur) {
-      const id = cur.userData['novaId'] as string | undefined;
-      if (id) return this.app.objects.get(id) || null;
-      cur = cur.parent;
-    }
-    return null;
-  }
-
-  private snapshot(mesh: THREE.Mesh): void {
-    const geo = mesh.geometry;
-    const key = 'novaSculptOriginal';
-    if (!geo.userData[key]) {
-      geo.userData[key] = (geo.attributes['position'].array as Float32Array).slice();
-    }
-  }
-
-  private stamp(mesh: THREE.Mesh, worldPoint: THREE.Vector3, info: PointerInfo): void {
-    const geo = mesh.geometry;
-    const pos = geo.attributes['position'] as THREE.BufferAttribute;
-    const nor = geo.attributes['normal'] as THREE.BufferAttribute;
-    const settings = this.settings;
-    const localPoint = mesh.worldToLocal(worldPoint.clone());
-    const scale = mesh.getWorldScale(new THREE.Vector3());
-    const localRadius = settings.size / Math.max(scale.x, 1e-6);
-
-    mesh.updateWorldMatrix(true, false);
-    const camDir = new THREE.Vector3();
-    this.app.camera.getWorldDirection(camDir);
-    const camUp = new THREE.Vector3().crossVectors(camDir, this.app.camera.up).normalize();
-
-    const strength = settings.strength;
-    const s = this.app;
-
-    const applyStamp = (centerLocal: THREE.Vector3, mirror: 'none' | 'x' | 'y' | 'z') => {
-      const idx = pos.count;
-      const v = new THREE.Vector3();
-      const avgN = new THREE.Vector3();
-      let nCount = 0;
-      for (let i = 0; i < idx; i++) {
-        v.fromBufferAttribute(pos, i);
-        if (v.distanceTo(centerLocal) < localRadius) {
-          avgN.fromBufferAttribute(nor, i);
-          nCount++;
+      case 'aplatir': {
+        const planeD = avgN.dot(centerLocal);
+        const current = avgN.dot(v);
+        v.addScaledVector(avgN, (planeD - current) * falloff * strength * 0.5);
+        break;
+      }
+      case 'deplacer':
+        if (displace) v.addScaledVector(flip(displace.clone()), falloff);
+        break;
+      case 'pincer':
+      case 'plis': {
+        const radial = v.clone().sub(centerLocal);
+        const inPlane = radial.clone().addScaledVector(avgN, -radial.dot(avgN));
+        if (inPlane.lengthSq() > 1e-12) {
+          v.addScaledVector(inPlane.normalize(), -amt * (brush === 'plis' ? 0.1 : 0.06));
         }
+        if (brush === 'plis') v.addScaledVector(avgN, -amt * 0.04);
+        break;
       }
-      if (nCount > 0) avgN.divideScalar(nCount).normalize();
-
-      if (settings.brush === 'deplacer') {
-        const dx = info.event.movementX || 0;
-        const dy = info.event.movementY || 0;
-        const right = new THREE.Vector3().crossVectors(s.camera.getWorldDirection(new THREE.Vector3()), new THREE.Vector3(0, 1, 0)).normalize();
-        if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
-        const up = new THREE.Vector3().crossVectors(right, camDir).normalize();
-        const worldStep = right.multiplyScalar(-dx * settings.size * 0.02).add(up.multiplyScalar(dy * settings.size * 0.02));
-        worldStep.applyQuaternion(mesh.getWorldQuaternion(new THREE.Quaternion()).invert());
-        if (mirror === 'x') worldStep.x *= -1;
-        if (mirror === 'y') worldStep.y *= -1;
-        if (mirror === 'z') worldStep.z *= -1;
-        this.grabDelta.copy(worldStep);
+      case 'details': {
+        const seed = Math.sin(i * 127.1 + centerLocal.x * 311.7 + centerLocal.y * 74.7) * 43758.5453;
+        v.addScaledVector(nrm, ((seed - Math.floor(seed)) - 0.5) * amt * 0.08);
+        break;
       }
-
-      const neighbors = settings.brush === 'lisser' || settings.brush === 'aplatir' ? buildAdjacency(geo) : null;
-
-      for (let i = 0; i < idx; i++) {
-        v.fromBufferAttribute(pos, i);
-        const d = v.distanceTo(centerLocal);
-        if (d > localRadius) continue;
-        const t = 1 - d / localRadius;
-        const falloff = t * t * (3 - 2 * t);
-        const nrm = new THREE.Vector3().fromBufferAttribute(nor, i);
-        if (mirror === 'x') nrm.x *= -1;
-        if (mirror === 'y') nrm.y *= -1;
-        if (mirror === 'z') nrm.z *= -1;
-
-        switch (settings.brush) {
-          case 'ajouter':
-          case 'retirer': {
-            const dir = settings.brush === 'ajouter' ? 1 : -1;
-            v.addScaledVector(nrm, dir * falloff * strength * localRadius * 0.12);
-            break;
-          }
-          case 'gonfler':
-            v.addScaledVector(nrm, falloff * strength * localRadius * 0.14);
-            break;
-          case 'creuser':
-            v.addScaledVector(nrm, -falloff * strength * localRadius * 0.16);
-            break;
-          case 'lisser': {
-            const nb = neighbors![i];
-            if (nb.length > 0) {
-              const avg = new THREE.Vector3();
-              nb.forEach((j) => avg.add(new THREE.Vector3().fromBufferAttribute(pos, j)));
-              avg.divideScalar(nb.length);
-              v.lerp(avg, falloff * strength * 0.6);
-            }
-            break;
-          }
-          case 'aplatir': {
-            const planeD = avgN.dot(centerLocal);
-            const current = avgN.dot(v);
-            v.addScaledVector(avgN, (planeD - current) * falloff * strength * 0.5);
-            break;
-          }
-          case 'deplacer':
-            v.addScaledVector(this.grabDelta, falloff);
-            break;
-          case 'pincer':
-          case 'plis': {
-            const radial = v.clone().sub(centerLocal);
-            const radialInPlane = radial.clone().addScaledVector(avgN, -radial.dot(avgN));
-            v.addScaledVector(radialInPlane.normalize(), -falloff * strength * localRadius * (settings.brush === 'plis' ? 0.18 : 0.1));
-            if (settings.brush === 'plis') v.addScaledVector(avgN, -falloff * strength * localRadius * 0.05);
-            break;
-          }
-          case 'details': {
-            const seed = Math.sin(i * 127.1 + centerLocal.x * 311.7) * 43758.5453;
-            const noise = (seed - Math.floor(seed)) - 0.5;
-            v.addScaledVector(nrm, noise * falloff * strength * localRadius * 0.05);
-            break;
-          }
-          case 'effacer': {
-            const orig = geo.userData['novaSculptOriginal'] as Float32Array | undefined;
-            if (orig) {
-              v.set(orig[i * 3], orig[i * 3 + 1], orig[i * 3 + 2]).lerp(
-                new THREE.Vector3().fromBufferAttribute(pos, i),
-                1 - falloff
-              );
-            }
-            break;
-          }
+      case 'effacer': {
+        const orig = geo.userData['novaSculptOriginal'] as Float32Array | undefined;
+        if (orig) {
+          v.set(orig[i * 3], orig[i * 3 + 1], orig[i * 3 + 2]);
+          v.lerp(new THREE.Vector3().fromBufferAttribute(pos, i), 1 - falloff);
         }
-        pos.setXYZ(i, v.x, v.y, v.z);
+        break;
       }
-    };
-
-    applyStamp(localPoint, 'none');
-    const m = this.mirrorMap(mesh);
-    if (settings.symX || settings.symY || settings.symZ) {
-      const mirrored = localPoint.clone();
-      let mirror: 'none' | 'x' | 'y' | 'z' = 'none';
-      if (settings.symX) { mirrored.x *= -1; mirror = 'x'; }
-      else if (settings.symY) { mirrored.y *= -1; mirror = 'y'; }
-      else if (settings.symZ) { mirrored.z *= -1; mirror = 'z'; }
-      let hasMirror = false;
-      const mv = new THREE.Vector3();
-      for (let i = 0; i < pos.count; i++) {
-        mv.fromBufferAttribute(pos, i);
-        if (mv.distanceTo(mirrored) < localRadius && m[i] >= 0) { hasMirror = true; break; }
-      }
-      if (hasMirror) applyStamp(mirrored, mirror);
     }
-
-    pos.needsUpdate = true;
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-    this.lastStamp.copy(worldPoint);
-    this.app.markDirty();
-    void camUp;
-  }
-
-  private updateCursor(info: PointerInfo): void {
-    if (this.app.mode !== 'construction' || this.app.submode !== 'sculpter') {
-      this.cursor.visible = false;
-      return;
-    }
-    const { hits } = this.app.raycastFromEvent(info.event);
-    const hit = hits.find((h) => (h.object as THREE.Mesh).isMesh && !h.object.userData['isBoneProxy']);
-    if (hit) {
-      this.cursor.visible = true;
-      this.cursor.position.copy(hit.point);
-      const n = hit.face ? hit.face.normal.clone() : new THREE.Vector3(0, 1, 0);
-      n.transformDirection(hit.object.matrixWorld);
-      this.cursor.lookAt(hit.point.clone().add(n));
-      this.cursor.scale.setScalar(this.settings.size);
-    } else {
-      this.cursor.visible = false;
-    }
-  }
-
-  showToast(msg: string): void {
-    const evt = new CustomEvent('nova-toast', { detail: { msg, type: 'error' } });
-    window.dispatchEvent(evt);
+    pos.setXYZ(i, v.x, v.y, v.z);
   }
 }
 
-function buildAdjacency(geo: THREE.BufferGeometry): number[][] {
+export function buildAdjacency(geo: THREE.BufferGeometry): number[][] {
   const index = geo.index;
   const pos = geo.attributes['position'] as THREE.BufferAttribute;
   const n = pos.count;
@@ -349,21 +154,311 @@ function buildAdjacency(geo: THREE.BufferGeometry): number[][] {
       neighbors[c].add(a); neighbors[c].add(b);
     }
   }
-  return neighbors.map((s) => Array.from(s));
+  return neighbors.map((st) => Array.from(st));
+}
+
+const WELD_CELL = 1e-4;
+
+function weldByPosition(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = geo.attributes['position'] as THREE.BufferAttribute;
+  const nor = geo.attributes['normal'] as THREE.BufferAttribute | undefined;
+  const uv = geo.attributes['uv'] as THREE.BufferAttribute | undefined;
+  const n = pos.count;
+  const map = new Map<string, number>();
+  const remap = new Int32Array(n);
+  const unique: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const key =
+      Math.round(pos.getX(i) / WELD_CELL) + ',' +
+      Math.round(pos.getY(i) / WELD_CELL) + ',' +
+      Math.round(pos.getZ(i) / WELD_CELL);
+    const found = map.get(key);
+    if (found === undefined) {
+      remap[i] = unique.length;
+      unique.push(i);
+      map.set(key, unique.length - 1);
+    } else {
+      remap[i] = found;
+    }
+  }
+  const newPos = new Float32Array(unique.length * 3);
+  const newNor = nor ? new Float32Array(unique.length * 3) : null;
+  const newUv = uv ? new Float32Array(unique.length * 2) : null;
+  for (let u = 0; u < unique.length; u++) {
+    const i = unique[u];
+    newPos[u * 3] = pos.getX(i);
+    newPos[u * 3 + 1] = pos.getY(i);
+    newPos[u * 3 + 2] = pos.getZ(i);
+    if (newNor && nor) {
+      newNor[u * 3] = nor.getX(i);
+      newNor[u * 3 + 1] = nor.getY(i);
+      newNor[u * 3 + 2] = nor.getZ(i);
+    }
+    if (newUv && uv) {
+      newUv[u * 2] = uv.getX(i);
+      newUv[u * 2 + 1] = uv.getY(i);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+  if (newNor) out.setAttribute('normal', new THREE.BufferAttribute(newNor, 3));
+  if (newUv) out.setAttribute('uv', new THREE.BufferAttribute(newUv, 2));
+  const src = geo.index ? geo.index.array : null;
+  const count = src ? src.length : n;
+  const idx = new Uint32Array(count);
+  for (let i = 0; i < count; i++) idx[i] = remap[src ? src[i] : i];
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeVertexNormals();
+  return out;
+}
+
+export function prepareGeometryForSculpt(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (geo.userData['novaSculptWelded'] && geo.index) {
+    if (!geo.attributes['normal']) geo.computeVertexNormals();
+    return geo;
+  }
+  const out = weldByPosition(geo);
+  out.userData['novaSculptWelded'] = true;
+  return out;
+}
+
+export class SculptEngine {
+  readonly settings: SculptSettings = {
+    brush: 'ajouter',
+    size: 0.35,
+    strength: 0.5,
+    symX: true,
+    symY: false,
+    symZ: false
+  };
+
+  private stroking = false;
+  private target: THREE.Mesh | null = null;
+  private lastStamp = new THREE.Vector3(1e9, 1e9, 1e9);
+  private stampCount = 0;
+  private adjacencyCache = new Map<string, number[][]>();
+  private cursor: THREE.Mesh;
+
+  constructor(private app: App) {
+    const ringGeo = new THREE.RingGeometry(0.9, 1, 40);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x7c5cff,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+      side: THREE.DoubleSide
+    });
+    this.cursor = new THREE.Mesh(ringGeo, ringMat);
+    this.cursor.renderOrder = 20;
+    this.cursor.visible = false;
+    this.app.overlayRoot.add(this.cursor);
+  }
+
+  invalidateCaches(): void {
+    this.adjacencyCache.clear();
+  }
+
+  beginStroke(info: PointerInfo): boolean {
+    if (this.app.mode !== 'construction' || this.app.submode !== 'sculpter') return false;
+    const { hits } = this.app.raycastFromEvent(info.event);
+    let mesh: THREE.Mesh | null = null;
+    for (const hit of hits) {
+      if (hit.object.userData['isBoneProxy']) continue;
+      const cand = hit.object as THREE.Mesh;
+      if (!cand.isMesh) continue;
+      mesh = cand;
+      break;
+    }
+    if (!mesh) return false;
+    const obj = this.resolveObject(mesh);
+    if (!obj) return false;
+
+    let geo = mesh.geometry as THREE.BufferGeometry;
+    if (geo.attributes['position'].count < 400) {
+      this.showToast('Préparation de la surface pour la sculpture…');
+      geo = prepareGeometryForSculpt(geo);
+      let passes = 0;
+      while (geo.attributes['position'].count < 400 && passes < 3) {
+        geo = loopSubdivide(geo);
+        passes++;
+      }
+      if (!geo.attributes['normal']) geo.computeVertexNormals();
+      if (geo.attributes['position'].count < 400) {
+        this.showToast('Impossible de préparer cette surface pour la sculpture.', 'error');
+        return true;
+      }
+      mesh.geometry = geo;
+      this.adjacencyCache.clear();
+    }
+
+    if (!geo.userData['novaSculptOriginal']) {
+      geo.userData['novaSculptOriginal'] = (geo.attributes['position'] as THREE.BufferAttribute).array.slice();
+    }
+
+    this.target = mesh;
+    this.stroking = true;
+    this.lastStamp.set(1e9, 1e9, 1e9);
+    this.stamp(mesh, (this.app.raycastFromEvent(info.event).hits[0] as THREE.Intersection).point, info);
+    return true;
+  }
+
+  moveStroke(info: PointerInfo): boolean {
+    if (!this.stroking || !this.target) {
+      this.updateCursor(info);
+      return false;
+    }
+    const hits = info.raycaster.intersectObject(this.target, false);
+    if (hits.length === 0) return true;
+    const hit = hits[0];
+    if (hit.point.distanceTo(this.lastStamp) > this.settings.size * 0.25) {
+      this.stamp(this.target, hit.point, info);
+    }
+    return true;
+  }
+
+  endStroke(): boolean {
+    if (!this.stroking) return false;
+    if (this.target) {
+      const geo = this.target.geometry as THREE.BufferGeometry;
+      geo.computeVertexNormals();
+      geo.computeBoundingSphere();
+    }
+    this.app.pushHistory('Sculpture : ' + BRUSH_LABELS[this.settings.brush].name);
+    this.stroking = false;
+    this.target = null;
+    this.lastStamp.set(1e9, 1e9, 1e9);
+    return true;
+  }
+
+  private stamp(mesh: THREE.Mesh, worldPoint: THREE.Vector3, info: PointerInfo): void {
+    mesh.updateWorldMatrix(true, false);
+    const geo = mesh.geometry as THREE.BufferGeometry;
+    const localPoint = mesh.worldToLocal(worldPoint.clone());
+    const scale = mesh.getWorldScale(new THREE.Vector3());
+    const localRadius = this.settings.size / Math.max(scale.x, 1e-6);
+    const moveScale = this.lastStamp.x > 1e8
+      ? 1
+      : THREE.MathUtils.clamp(worldPoint.distanceTo(this.lastStamp) / (this.settings.size * 0.6), 0.15, 1);
+
+    let displace: THREE.Vector3 | undefined;
+    if (this.settings.brush === 'deplacer') {
+      displace = this.worldDragStep(mesh, info, scale);
+    }
+
+    const adjacency = this.getAdjacency(geo);
+    const strength = this.settings.strength * moveScale;
+    const brush = this.settings.brush;
+    const pos = geo.attributes['position'] as THREE.BufferAttribute;
+    const pa = pos.array as Float32Array;
+
+    sculptStamp(geo, localPoint, localRadius, brush, strength, 'none', adjacency, displace);
+
+    const axes = ['x', 'y', 'z'] as const;
+    const syms = [this.settings.symX, this.settings.symY, this.settings.symZ];
+    for (let a = 0; a < 3; a++) {
+      if (!syms[a]) continue;
+      const axis = axes[a];
+      if (Math.abs(localPoint[axis]) <= localRadius * 0.04) continue;
+      const mirrored = localPoint.clone();
+      mirrored[axis] = -mirrored[axis];
+      sculptStamp(geo, mirrored, localRadius, brush, strength, axis, adjacency, displace, (i) => Math.abs(pa[i * 3 + a]) < 1e-5);
+    }
+
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    this.stampCount++;
+    if (this.stampCount % 4 === 0) geo.computeBoundingSphere();
+    this.lastStamp.copy(worldPoint);
+    this.app.markDirty();
+  }
+
+  private worldDragStep(mesh: THREE.Mesh, info: PointerInfo, scale: THREE.Vector3): THREE.Vector3 {
+    const ev = info.event;
+    const camDir = new THREE.Vector3();
+    this.app.camera.getWorldDirection(camDir);
+    const right = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0, 1, 0));
+    if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+    right.normalize();
+    const up = new THREE.Vector3().crossVectors(right, camDir).normalize();
+    const f = this.settings.size * 0.004;
+    const world = new THREE.Vector3()
+      .addScaledVector(right, ev.movementX * f)
+      .addScaledVector(up, -ev.movementY * f);
+    if (world.length() > this.settings.size * 0.4) world.setLength(this.settings.size * 0.4);
+    const q = mesh.getWorldQuaternion(new THREE.Quaternion()).invert();
+    world.applyQuaternion(q);
+    return world.divideScalar(Math.max(scale.x, 1e-6));
+  }
+
+  private getAdjacency(geo: THREE.BufferGeometry): number[][] {
+    let adj = this.adjacencyCache.get(geo.uuid);
+    if (!adj) {
+      adj = buildAdjacency(geo);
+      this.adjacencyCache.set(geo.uuid, adj);
+    }
+    return adj;
+  }
+
+  private updateCursor(info: PointerInfo): void {
+    if (this.app.mode !== 'construction' || this.app.submode !== 'sculpter') {
+      this.cursor.visible = false;
+      return;
+    }
+    const { hits } = this.app.raycastFromEvent(info.event);
+    let hit: THREE.Intersection | null = null;
+    for (const h of hits) {
+      if (h.object.userData['isBoneProxy']) continue;
+      if ((h.object as THREE.Mesh).isMesh) { hit = h; break; }
+    }
+    if (!hit) {
+      this.cursor.visible = false;
+      return;
+    }
+    const n = hit.face
+      ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+      : new THREE.Vector3(0, 1, 0);
+    this.cursor.position.copy(hit.point).addScaledVector(n, 0.01);
+    this.cursor.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    this.cursor.scale.setScalar(this.settings.size);
+    this.cursor.visible = true;
+  }
+
+  private resolveObject(o: THREE.Object3D): NObject | null {
+    let cur: THREE.Object3D | null = o;
+    while (cur) {
+      const id = cur.userData['novaId'] as string | undefined;
+      if (id) return this.app.objects.get(id) ?? null;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  private showToast(msg: string, type: 'info' | 'error' = 'info'): void {
+    window.dispatchEvent(new CustomEvent('nova-toast', { detail: { msg, type } }));
+  }
 }
 
 export function subdivideForSculpting(app: App, obj: NObject): void {
-  if (!obj.mesh) return;
-  const geo = obj.mesh.geometry;
-  const tris = (geo.index ? geo.index.count : geo.attributes['position'].count) / 3;
-  if (tris > 300000) {
-    window.dispatchEvent(new CustomEvent('nova-toast', { detail: { msg: 'Ce modèle est déjà très détaillé.', type: 'error' } }));
+  const mesh = obj.mesh as THREE.Mesh | null;
+  if (!mesh) {
+    window.dispatchEvent(new CustomEvent('nova-toast', { detail: { msg: 'Cet objet ne peut pas être sculpté.', type: 'error' } }));
     return;
   }
-  const detailed = loopSubdivide(geo);
-  obj.mesh.geometry.dispose();
-  obj.mesh.geometry = detailed;
-  if (obj.kind === 'primitive') obj.kind = 'editable';
+  let geo = prepareGeometryForSculpt(mesh.geometry as THREE.BufferGeometry);
+  let passes = 0;
+  const triCount = (g: THREE.BufferGeometry): number =>
+    g.index ? g.index.count / 3 : g.attributes['position'].count / 3;
+  while (geo.attributes['position'].count < 400 && passes < 3 && triCount(geo) * 4 <= 300000) {
+    geo = loopSubdivide(geo);
+    passes++;
+  }
+  if (!geo.attributes['normal']) geo.computeVertexNormals();
+  if (triCount(geo) > 300000) {
+    window.dispatchEvent(new CustomEvent('nova-toast', { detail: { msg: 'Trop de polygones : impossible d’ajouter plus de détails.', type: 'error' } }));
+    return;
+  }
+  mesh.geometry = geo;
+  obj.kind = 'editable';
   obj.params = null;
   app.markDirty();
   app.emitChange();

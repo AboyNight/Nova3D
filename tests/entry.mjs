@@ -12,6 +12,7 @@ import { MATERIAL_PRESETS, buildStandardMaterial } from '../src/renderer/materia
 import { buildMechanicalClip, ANIMATION_PRESETS } from '../src/renderer/animation/presets';
 import { generateTwoPoseClip } from '../src/renderer/animation/easy';
 import { Evaluator, Brush, SUBTRACTION, ADDITION } from 'three-bvh-csg';
+import { sculptStamp, buildAdjacency, prepareGeometryForSculpt } from '../src/renderer/sculpt/sculpt';
 
 let passed = 0;
 function check(name, fn) {
@@ -155,6 +156,50 @@ check('proportions cohérentes', () => {
   const pr = charProportions(DEFAULT_CHARACTER);
   assert.ok(pr.hipY > 0 && pr.shoulderY > pr.chestY && pr.chestY > pr.hipY, 'empilement vertical');
   assert.ok(pr.headCY > pr.shoulderY);
+});
+
+check('sculpture : soudure des sommets (cube 24 → 8 sommets, sans coutures)', () => {
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+  assert.equal(cube.attributes.position.count, 24, 'cube brut = 24 sommets (doublons aux coutures)');
+  const welded = prepareGeometryForSculpt(cube);
+  assert.equal(welded.attributes.position.count, 8, 'cube soudé = 8 sommets');
+  assert.ok(welded.index, 'géométrie soudée indexée');
+  const adj = buildAdjacency(welded);
+  assert.equal(adj.length, 8);
+  assert.ok(adj.every((n) => n.length >= 3), 'chaque sommet a au moins 3 voisins');
+});
+
+check('sculpture : 20 tampons au même point n’explosent pas le maillage', () => {
+  const sphere = prepareGeometryForSculpt(new THREE.SphereGeometry(1, 48, 32));
+  const before = (sphere.attributes.position.array).slice();
+  const center = new THREE.Vector3(0, 1, 0);
+  const adj = buildAdjacency(sphere);
+  for (let i = 0; i < 20; i++) {
+    sculptStamp(sphere, center, 0.4, 'ajouter', 1, 'none', adj);
+  }
+  const pos = sphere.attributes.position;
+  let maxDelta = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const dx = pos.getX(i) - before[i * 3];
+    const dy = pos.getY(i) - before[i * 3 + 1];
+    const dz = pos.getZ(i) - before[i * 3 + 2];
+    maxDelta = Math.max(maxDelta, Math.sqrt(dx * dx + dy * dy + dz * dz));
+  }
+  assert.ok(maxDelta < 0.4, 'déplacement max = ' + maxDelta.toFixed(3) + ' (< rayon 0.4, pas d’explosion)');
+  assert.ok(Number.isFinite(maxDelta), 'aucun NaN après 20 tampons');
+});
+
+check('sculpture : préparation automatique d’un cube non-indexé', () => {
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+  cube.deleteAttribute('uv');
+  const nonIndexed = cube.toNonIndexed();
+  assert.ok(!nonIndexed.index, 'départ non-indexé');
+  const ready = prepareGeometryForSculpt(nonIndexed);
+  assert.ok(ready.index, 'géométrie soudée et indexée');
+  assert.ok(ready.attributes.position.count < nonIndexed.attributes.position.count, 'sommets fusionnés');
+  assert.ok(ready.attributes.normal, 'normales présentes');
+  sculptStamp(ready, new THREE.Vector3(0.5, 0.5, 0), 0.3, 'gonfler', 0.5, 'none', buildAdjacency(ready));
+  assert.ok(Number.isFinite(ready.attributes.position.getY(0)), 'tampon sans NaN après soudure');
 });
 
 console.log('\\nTests : ' + passed + ' réussis, ' + (process.exitCode ? 'ÉCHECS' : 'aucun échec'));
