@@ -1,0 +1,47 @@
+{
+  "name": "nova-3d",
+  "productName": "NOVA 3D",
+  "version": "1.0.0",
+  "description": "NOVA 3D - Logiciel de creation 3D professionnel ultra-simple",
+  "main": "dist/main/main.js",
+  "author": "NOVA 3D",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --win portable --x64",
+    "dist:installer": "npm run build && electron-builder --win nsis --x64",
+    "test": "node tests/run.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.180.0",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.2",
+    "three-bvh-csg": "^0.0.19",
+    "typescript": "^5.7.2"
+  },
+  "build": {
+    "appId": "com.nova3d.app",
+    "productName": "NOVA 3D",
+    "files": [
+      "dist/**/*",
+      "assets/**/*"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "icon": "assets/icon.ico"
+    }
+  }
+}

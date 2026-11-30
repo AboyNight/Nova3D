@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:;" />
+  <title>NOVA 3D</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div id="logo">
+        <svg width="22" height="22" viewBox="0 0 24 24"><path fill="#7c5cff" d="M12 2 2 12l10 10 10-10L12 2zm0 4.2L16.8 11 12 15.8 7.2 11 12 6.2z"/></svg>
+        <span>NOVA <b>3D</b></span>
+      </div>
+      <nav id="mode-switch">
+        <button id="mode-construction" class="mode-btn active" title="Créer et modifier vos objets 3D">
+          <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 3 8v8l9 5 9-5V8l-9-5zm0 2.3L18.6 9 12 12.7 5.4 9 12 5.3zM5 10.7l6 3.4v5.2l-6-3.3v-5.3zm14 5.3-6 3.3v-5.2l6-3.4v5.3z"/></svg>
+          Construction
+        </button>
+        <button id="mode-animation" class="mode-btn" title="Animer vos objets et personnages">
+          <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7L8 5z"/></svg>
+          Animation
+        </button>
+      </nav>
+      <div class="top-spacer"></div>
+      <button id="btn-save" class="top-btn" title="Enregistrer votre projet (Ctrl+S)">
+        <svg width="15" height="15" viewBox="0 0 24 24"><path fill="currentColor" d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H7V5h8v4z"/></svg>
+        Enregistrer
+      </button>
+      <button id="btn-export" class="top-btn accent" title="Exporter votre création en fichier GLB / glTF / OBJ">
+        <svg width="15" height="15" viewBox="0 0 24 24"><path fill="currentColor" d="M12 16l-6-6h4V3h4v7h4l-6 6zm-8 2h16v2H4v-2z"/></svg>
+        Exporter
+      </button>
+    </header>
+
+    <div id="middle">
+      <aside id="toolbar-left"></aside>
+      <div id="viewport-wrap">
+        <div id="viewport"></div>
+        <div id="viewport-hud">
+          <div id="view-buttons">
+            <button data-view="front" title="Vue de face">Face</button>
+            <button data-view="side" title="Vue de côté">Côté</button>
+            <button data-view="top" title="Vue de dessus">Dessus</button>
+            <button data-view="back" title="Vue arrière">Arrière</button>
+            <button data-view="center" title="Centrer la caméra sur la sélection">Centrer</button>
+          </div>
+          <div id="brush-hud" class="hidden"></div>
+        </div>
+        <div id="drop-hint" class="hidden">Déposez votre fichier 3D ici (GLB, glTF, OBJ, FBX)</div>
+      </div>
+      <aside id="sidebar">
+        <section id="outliner-section">
+          <h3>Objets de la scène</h3>
+          <div id="outliner"></div>
+        </section>
+        <section id="properties-section">
+          <h3>Propriétés</h3>
+          <div id="properties"></div>
+        </section>
+      </aside>
+    </div>
+
+    <footer id="bottombar">
+      <div id="bottom-left">
+        <div id="history-strip" title="Historique des actions"></div>
+      </div>
+      <div id="status">Bienvenue dans NOVA 3D — choisissez une forme dans la barre de gauche pour commencer.</div>
+      <div id="bottom-right">
+        <button id="btn-help" title="Relancer le tutoriel">? Aide</button>
+      </div>
+    </footer>
+
+    <div id="timeline-panel" class="hidden">
+      <div id="timeline-toolbar">
+        <button id="tl-play" class="tl-btn" title="Lire l'animation">▶</button>
+        <button id="tl-stop" class="tl-btn" title="Recommencer">⏮</button>
+        <span id="tl-time">0.00 s</span>
+        <label>Durée <input id="tl-duration" type="number" min="0.2" max="60" step="0.5" value="4" /> s</label>
+        <button id="tl-addkey" class="tl-btn key" title="Ajouter une clé d'animation pour la sélection à l'instant actuel">◆ Clé</button>
+        <button id="tl-delkey" class="tl-btn key" title="Supprimer la clé la plus proche de la sélection">◇ Suppr. clé</button>
+        <span class="tl-sep"></span>
+        <select id="tl-clip-select" title="Animations du projet"></select>
+        <button id="tl-newclip" class="tl-btn" title="Créer une nouvelle animation">+ Animation</button>
+        <button id="tl-delclip" class="tl-btn" title="Supprimer l'animation courante">🗑</button>
+      </div>
+      <div id="timeline-track">
+        <canvas id="timeline-canvas"></canvas>
+      </div>
+    </div>
+
+    <div id="dialog-layer" class="hidden"></div>
+    <div id="tutorial-layer" class="hidden"></div>
+    <div id="toast-layer"></div>
+  </div>
+  <script src="bundle.js"></script>
+</body>
+</html>

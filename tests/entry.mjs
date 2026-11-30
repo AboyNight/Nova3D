@@ -1,0 +1,160 @@
+import * as THREE from 'three';
+import assert from 'node:assert/strict';
+
+import { buildPrimitiveGeometry, DEFAULT_PARAMS } from '../src/renderer/core/objects';
+import { computeFaceGroups, findGroupAtFace, extrudeFaceGroup } from '../src/renderer/build/faces';
+import { smoothGeometry, loopSubdivide, decimateByClustering, solidifyGeometry, repairGeometry } from '../src/renderer/build/modify';
+import { computeAutoWeights, distanceToSegment } from '../src/renderer/skeleton/skinning';
+import { buildHumanoidSkeleton, makeRig } from '../src/renderer/skeleton/skeleton';
+import { buildCharacterGeometry, buildCharacterMaterials, CHARACTER_MORPHS } from '../src/renderer/character/character';
+import { DEFAULT_CHARACTER, charProportions } from '../src/renderer/character/proportions';
+import { MATERIAL_PRESETS, buildStandardMaterial } from '../src/renderer/materials/materials';
+import { buildMechanicalClip, ANIMATION_PRESETS } from '../src/renderer/animation/presets';
+import { generateTwoPoseClip } from '../src/renderer/animation/easy';
+import { Evaluator, Brush, SUBTRACTION, ADDITION } from 'three-bvh-csg';
+
+let passed = 0;
+function check(name, fn) {
+  try { fn(); console.log('  OK  ' + name); passed++; }
+  catch (e) { console.error('  FAIL ' + name + ' :: ' + e.message); process.exitCode = 1; }
+}
+
+const shapes = ['cube', 'sphere', 'cylinder', 'cone', 'plane', 'torus', 'capsule', 'tube', 'wheel', 'panel', 'vase'];
+
+check('11 primitives produisent une géométrie valide', () => {
+  for (const s of shapes) {
+    const g = buildPrimitiveGeometry({ ...DEFAULT_PARAMS, shape: s });
+    assert.ok(g.attributes.position && g.attributes.position.count > 0, s);
+    assert.ok(g.index || g.attributes.position.count % 3 === 0, s);
+  }
+});
+
+check('groupes de faces + extrusion réelle d\'un cube', () => {
+  const g = buildPrimitiveGeometry({ ...DEFAULT_PARAMS, shape: 'cube' });
+  const groups = computeFaceGroups(g, 1e-3);
+  assert.ok(groups.length >= 6, 'au moins 6 groupes de faces, reçu ' + groups.length);
+  const bb0 = new THREE.Box3().setFromBufferAttribute(g.attributes.position);
+  const grp = groups[0];
+  const geo2 = extrudeFaceGroup(g, grp, grp.normal, 1.0);
+  const bb1 = new THREE.Box3().setFromBufferAttribute(geo2.attributes.position);
+  const grown = new THREE.Vector3().subVectors(bb1.max, bb1.min)
+    .sub(new THREE.Vector3().subVectors(bb0.max, bb0.min));
+  assert.ok(grown.length() > 0.5, 'bbox agrandie par extrusion');
+});
+
+check('lisser / subdiviser / décimer', () => {
+  let g = buildPrimitiveGeometry({ ...DEFAULT_PARAMS, shape: 'sphere' });
+  const n0 = g.attributes.position.count;
+  const sub = loopSubdivide(g);
+  assert.ok(sub.attributes.position.count > n0, 'subdivision ajoute des sommets');
+  const dec = decimateByClustering(sub, 0.4);
+  assert.ok(dec.attributes.position.count < sub.attributes.position.count, 'décimation réduit');
+  const sm = smoothGeometry(g, 2, 0.6);
+  assert.ok(sm.attributes.position.count === n0, 'lissage conserve le compte');
+});
+
+check('épaisseur (solidify) sur un plan', () => {
+  const g = buildPrimitiveGeometry({ ...DEFAULT_PARAMS, shape: 'plane' });
+  const s = solidifyGeometry(g, 0.1);
+  assert.ok(s, 'solidify renvoie une géométrie');
+  const bb = new THREE.Box3().setFromBufferAttribute(s.attributes.position);
+  assert.ok(bb.max.z - bb.min.z > 0.05, 'épaisseur créée suivant Z');
+});
+
+check('repairGeometry ne casse pas un tore', () => {
+  const g = buildPrimitiveGeometry({ ...DEFAULT_PARAMS, shape: 'torus' });
+  const r = repairGeometry(g);
+  assert.ok(r.attributes.position.count > 0);
+});
+
+check('poids automatiques somment à 1', () => {
+  const { rig, segments } = buildHumanoidSkeleton(DEFAULT_CHARACTER);
+  const g = buildPrimitiveGeometry({ ...DEFAULT_PARAMS, shape: 'capsule' });
+  const res = computeAutoWeights(g.attributes.position.array, segments);
+  const w = res.skinWeight.array;
+  for (let i = 0; i < w.length / 4; i++) {
+    let sum = 0; for (let k = 0; k < 4; k++) sum += w[i * 4 + k];
+    assert.ok(Math.abs(sum - 1) < 1e-3, 'somme poids = ' + sum);
+  }
+  assert.ok(distanceToSegment(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 1, 0)) < 1e-6);
+});
+
+check('squelette humanoïde : bassin→tête + 2 bras + 2 jambes', () => {
+  const { rig } = buildHumanoidSkeleton(DEFAULT_CHARACTER);
+  const names = rig.bones.map((b) => b.name);
+  for (const expected of ['Bassin', 'Torse', 'Tête', 'BrasG', 'BrasD', 'CuisseG', 'CuisseD']) {
+    assert.ok(names.some((n) => n.includes(expected) || n === expected), 'os manquant : ' + expected + ' dans [' + names.join(', ') + ']');
+  }
+});
+
+check('personnage : géométrie fusionnée, 8 matériaux, 5 morphs', () => {
+  const built = buildCharacterGeometry(DEFAULT_CHARACTER);
+  assert.ok(built.materials.length === 8, 'matériaux = ' + built.materials.length);
+  assert.ok(built.partRanges.length > 5, 'parties');
+  assert.ok(built.geometry.morphAttributes.position.length === CHARACTER_MORPHS.length,
+    'morphs = ' + built.geometry.morphAttributes.position.length);
+  assert.ok(built.geometry.attributes.skinIndex, 'attributs de skinning présents');
+  const mats = buildCharacterMaterials(DEFAULT_CHARACTER);
+  assert.ok(mats.length === 8);
+});
+
+check('CSG volumétrique réel : soustraction et union', () => {
+  const ev = new Evaluator();
+  const a = new Brush(new THREE.BoxGeometry(1, 1, 1)); a.updateMatrixWorld();
+  const b = new Brush(new THREE.BoxGeometry(0.4, 0.4, 0.4)); b.updateMatrixWorld();
+  const sub = ev.evaluate(a, b, SUBTRACTION);
+  const uni = ev.evaluate(a, b, ADDITION);
+  assert.ok(sub.geometry.index.count / 3 > a.geometry.index.count / 3, 'soustraction crée des faces internes');
+  assert.ok(uni.geometry.index.count / 3 < a.geometry.index.count / 3 * 2, 'union raisonnable');
+});
+
+check('clip mécanique : temps bornés + quaternions valides', () => {
+  const clip = buildMechanicalClip('Roue', { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }, 'rotation', 'x', Math.PI * 2, 2);
+  assert.ok(clip.duration === 2);
+  const tr = clip.tracks[0];
+  assert.ok(tr.name === 'Roue.quaternion');
+  for (let i = 0; i < tr.times.length; i++) assert.ok(tr.times[i] >= 0 && tr.times[i] <= 2);
+  const q = new THREE.Quaternion(tr.values[0], tr.values[1], tr.values[2], tr.values[3]);
+  assert.ok(Math.abs(q.length() - 1) < 1e-4);
+});
+
+check('10+ presets d\'animation définis', () => {
+  assert.ok(ANIMATION_PRESETS.length >= 10, 'presets = ' + ANIMATION_PRESETS.length);
+});
+
+check('animation 3 étapes : interpolation entre deux poses', () => {
+  const poseA = { bones: { BrasG: [0, 0, 0, 1] }, roots: { Corps: { position: [0, 0, 0], quaternion: [0, 0, 0, 1] } } };
+  const poseB = { bones: { BrasG: [0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)] }, roots: { Corps: { position: [0, 0.5, 0], quaternion: [0, 0, 0, 1] } } };
+  const clip = generateTwoPoseClip('Test', poseA, poseB, 1.5);
+  assert.ok(clip.duration === 1.5);
+  const qTrack = clip.tracks.find((t) => t.name === 'BrasG.quaternion');
+  const pTrack = clip.tracks.find((t) => t.name === 'Corps.position');
+  assert.ok(qTrack && qTrack.times.length >= 2, 'track quaternion');
+  assert.ok(pTrack && pTrack.times.length >= 2, 'track position');
+  const node = new THREE.Object3D(); node.name = 'Corps';
+  const mixer = new THREE.AnimationMixer(node);
+  mixer.clipAction(clip).play();
+  mixer.setTime(0.75);
+  assert.ok(Math.abs(node.position.y - 0.25) < 1e-3, 'interpolation du milieu : y = ' + node.position.y);
+  const bone = new THREE.Bone(); bone.name = 'BrasG';
+  const mixer2 = new THREE.AnimationMixer(bone);
+  mixer2.clipAction(clip).play();
+  mixer2.setTime(0.75);
+  assert.ok(Math.abs(bone.quaternion.z - Math.sin(Math.PI / 8)) < 1e-2, 'interpolation slerp quaternion : z = ' + bone.quaternion.z);
+});
+
+check('matériaux : au moins 9 presets et instances valides', () => {
+  assert.ok(MATERIAL_PRESETS.length >= 9, 'presets = ' + MATERIAL_PRESETS.length);
+  const ids = MATERIAL_PRESETS.map((m) => m.id);
+  assert.ok(new Set(ids).size === ids.length, 'ids uniques');
+  const m = buildStandardMaterial(MATERIAL_PRESETS[0]);
+  assert.ok(m.isMeshStandardMaterial);
+});
+
+check('proportions cohérentes', () => {
+  const pr = charProportions(DEFAULT_CHARACTER);
+  assert.ok(pr.hipY > 0 && pr.shoulderY > pr.chestY && pr.chestY > pr.hipY, 'empilement vertical');
+  assert.ok(pr.headCY > pr.shoulderY);
+});
+
+console.log('\\nTests : ' + passed + ' réussis, ' + (process.exitCode ? 'ÉCHECS' : 'aucun échec'));
