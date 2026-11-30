@@ -133,6 +133,7 @@ export class App {
 
     this.scene.add(this.contentRoot);
     this.scene.add(this.overlayRoot);
+    this.overlayRoot.add(this.selBoxGroup);
 
     this.tcontrols = new TransformControls(this.camera, this.renderer.domElement);
     this.tcontrols.setSize(0.9);
@@ -159,6 +160,7 @@ export class App {
     if (this.mixer) this.mixer.update(dt);
     this.timeline.update(dt);
     this.frameCallbacks.forEach((fn) => fn());
+    if (this.selBoxEntries.length > 0) this.refreshSelectionBoxes();
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -258,6 +260,32 @@ export class App {
     return obj.skeletonRig.byName.get(this.selectedBone.boneName) || null;
   }
 
+  private selBoxGroup = new THREE.Group();
+  private selBoxEntries: { obj: NObject; box: THREE.Box3; helper: THREE.Box3Helper }[] = [];
+
+  private updateSelectionBoxes(): void {
+    for (const e of this.selBoxEntries) {
+      this.selBoxGroup.remove(e.helper);
+      e.helper.dispose();
+    }
+    this.selBoxEntries = [];
+    if (this.selectedBone) return;
+    const color = this.selection.length > 1 ? 0x33c9a8 : 0x7c5cff;
+    for (const obj of this.getSelectedObjects()) {
+      if (!obj.root.children.length) continue;
+      const box = new THREE.Box3().setFromObject(obj.root);
+      if (box.isEmpty()) continue;
+      box.expandByScalar(0.03);
+      const helper = new THREE.Box3Helper(box, new THREE.Color(color));
+      this.selBoxGroup.add(helper);
+      this.selBoxEntries.push({ obj, box, helper });
+    }
+  }
+
+  private refreshSelectionBoxes(): void {
+    for (const e of this.selBoxEntries) e.box.setFromObject(e.obj.root);
+  }
+
   syncSelectionVisuals(): void {
     const single = this.getSelectedObject();
     if (single && !this.selectedBone) {
@@ -269,6 +297,7 @@ export class App {
     } else if (!this.selectedBone) {
       this.tcontrols.detach();
     }
+    this.updateSelectionBoxes();
   }
 
   // ---------- Objects ----------

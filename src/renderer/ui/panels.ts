@@ -9,7 +9,8 @@ import { MATERIAL_PRESETS, applyMaterialToObject, getObjectMaterial, updateObjec
 import { createCharacter, rebuildCharacter, CHARACTER_MORPHS } from '../character/character';
 import { importFile } from '../io/importer';
 import { saveProject, openProjectDialog, newProject, startAutosave, applyGridAxes, loadDocument } from '../io/project';
-import { prepareForAnimation, addBone, removeBone, paintOnSelection, resetBoneWeights } from '../animation/rig';
+import { prepareForAnimation, addBone, removeBone, paintOnSelection, resetBoneWeights, createManualSkeleton } from '../animation/rig';
+import { enterEditPoints, exitEditPoints, editingObject, handleEditDown, handleEditMove, handleEditUp } from '../build/editpoints';
 import type { ProgressCB } from '../animation/rig';
 import { ANIMATION_PRESETS, buildMechanicalClip } from '../animation/presets';
 import { capturePose, generateTwoPoseClip } from '../animation/easy';
@@ -49,6 +50,7 @@ interface ExtrudeSession {
 let extrudeSession: ExtrudeSession | null = null;
 let painting = false;
 let weightVizMesh: THREE.Mesh | null = null;
+let clipboardIds: string[] = [];
 
 const solidMaterial = new THREE.MeshStandardMaterial({ color: 0xd6d9e0, roughness: 0.6, metalness: 0.02 });
 
@@ -292,6 +294,13 @@ function renderToolbar(app: App, sculpt: SculptEngineRef): void {
     bar.appendChild(toolBtn('rotate', 'rotate', "Tourner", "Tirez les cercles pour faire tourner l'objet.", () => setActiveTool(app, 'rotate', sculpt)));
     bar.appendChild(toolBtn('scale', 'scale', "Taille", "Tirez les cubes pour agrandir ou réduire.", () => setActiveTool(app, 'scale', sculpt)));
     bar.appendChild(toolBtn('extrude', 'extrude', "Étirer", "Cliquez sur une face puis tirez la souris pour l'étirer et créer du volume.", () => setActiveTool(app, 'extrude', sculpt)));
+    bar.appendChild(toolBtn('editPoints', 'subdivide', "Points", "Mode édition : cliquez sur les points du modèle et tirez-les pour sculpter la forme à la main.", () => {
+      const obj = app.getSelectedObject();
+      if (!obj || !obj.mesh) { toast("Sélectionnez d'abord un objet à éditer.", 'error'); return; }
+      if (!enterEditPoints(app, obj)) { toast('Cet objet ne peut pas être édité point par point (préparez-le d\'abord en sculpture).', 'error'); return; }
+      setActiveTool(app, 'editPoints', sculpt);
+      toast('Mode Points : cliquez un point pour le choisir (Maj+clic pour en garder plusieurs), puis tirez.', 'info');
+    }));
 
     bar.appendChild(menuBtn('modeles', 'character', "Modèles", "Ajoute un objet tout fait, prêt à modifier : personnage, épée, voiture, robot…", TEMPLATES.map((t) => ({
       icon: t.icon, label: t.label, desc: t.desc, toolId: 'tpl_' + t.id,
@@ -417,6 +426,43 @@ function renderToolbar(app: App, sculpt: SculptEngineRef): void {
       icon: 'play', label: p.name, desc: "Applique l'animation « " + p.name + " ».", toolId: 'preset_' + p.id,
       onClick: () => applyPreset(app, p.id)
     }))));
+    bar.appendChild(toolBtn('mkbone', 'bone', 'Squelette', "Crée un premier os sur l'objet sélectionné. Ajoutez des os enfants à droite, puis cliquez « 1. Préparer » pour fusionner avec la peau.", () => {
+      const obj = app.getSelectedObject();
+      if (!obj || !obj.mesh) { toast("Sélectionnez d'abord l'objet.", 'error'); return; }
+      if (obj.skeletonRig) { toast('Cet objet a déjà un squelette : cliquez sur un losange pour ajouter des os.', 'info'); return; }
+      if (createManualSkeleton(app, obj)) {
+        toast('Squelette créé ! Cliquez sur le losange, ajoutez des os enfants à droite, puis « 1. Préparer ».', 'success');
+        app.ui?.refreshProperties();
+      } else {
+        toast('Impossible de créer le squelette sur cet objet.', 'error');
+      }
+    }));
+    bar.appendChild(groupLabel('3 étapes'));
+    bar.appendChild(toolBtn('poseA', 'pose', 'Pose A', "Enregistre la pose actuelle comme départ de l'animation.", () => {
+      if (!app.getSelectedObject()) { toast("Sélectionnez d'abord l'objet à animer.", 'error'); return; }
+      poseA = capturePose(app);
+      toast('Pose de départ enregistrée.', 'success');
+      app.ui?.refreshProperties();
+    }));
+    bar.appendChild(toolBtn('poseB', 'pose', 'Pose B', "Enregistre la pose actuelle comme arrivée de l'animation.", () => {
+      if (!poseA) { toast("Enregistrez d'abord la pose de départ (Pose A).", 'error'); return; }
+      poseB = capturePose(app);
+      toast("Pose d'arrivée enregistrée. Cliquez « Générer ».", 'success');
+      app.ui?.refreshProperties();
+    }));
+    bar.appendChild(toolBtn('genAB', 'play', 'Générer', "Crée l'animation entre la pose A et la pose B, prête à lire.", () => {
+      if (!poseA || !poseB) { toast('Enregistrez les deux poses (Pose A puis Pose B) avant de générer.', 'error'); return; }
+      const clip = generateTwoPoseClip('Mon animation', poseA, poseB, app.timeline.activeClip ? app.timeline.activeClip.duration : 4);
+      app.clips.push(clip);
+      app.activeClipIndex = app.clips.length - 1;
+      app.timeline.bindAction();
+      app.pushHistory('Animation 3 étapes');
+      poseA = null;
+      poseB = null;
+      app.ui?.refreshTimeline();
+      app.ui?.refreshProperties();
+      toast('Animation générée ! Lancez-la avec ▶.', 'success');
+    }));
     bar.appendChild(groupLabel('Étape 3'));
     bar.appendChild(groupLabel('▶ Lire en bas'));
     bar.appendChild(groupLabel('Avancé'));
@@ -491,6 +537,7 @@ async function prepareSelected(app: App): Promise<void> {
 
 function setActiveTool(app: App, id: string, sculpt: SculptEngineRef): void {
   if (app.activeTool === 'paintWeights' && id !== 'paintWeights') clearWeightViz();
+  if (app.activeTool === 'editPoints' && id !== 'editPoints') exitEditPoints();
   app.activeTool = id;
   if (app.mode === 'construction' && app.submode === 'construire') {
     if (id === 'move') app.tcontrols.setMode('translate');
@@ -511,6 +558,19 @@ function setActiveTool(app: App, id: string, sculpt: SculptEngineRef): void {
   renderToolbar(app, sculpt);
   setDefaultStatus(app);
   if (id === 'paintWeights') refreshWeightViz(app);
+}
+
+function frameSelection(app: App): void {
+  const objs = app.getSelectedObjects();
+  if (objs.length === 0) return;
+  const box = new THREE.Box3();
+  for (const o of objs) box.expandByObject(o.root);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new THREE.Vector3());
+  const size = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
+  const dir = app.camera.position.clone().sub(app.controls.target).normalize();
+  app.camera.position.copy(center).addScaledVector(dir, size * 1.6);
+  app.controls.target.copy(center);
 }
 
 function setDefaultStatus(app: App): void {
@@ -1451,6 +1511,33 @@ function wireKeyboard(app: App, sculpt: SculptEngineRef): void {
       setActiveTool(app, 'rotate', sculpt);
     } else if (!ctrl && e.key.toLowerCase() === 's') {
       setActiveTool(app, 'scale', sculpt);
+    } else if (!ctrl && e.key.toLowerCase() === 'f') {
+      frameSelection(app);
+    } else if (ctrl && e.key.toLowerCase() === 'c') {
+      if (app.selection.length > 0) {
+        clipboardIds = [...app.selection];
+        toast(app.selection.length + ' objet(s) copié(s). Collez avec Ctrl+V.', 'info');
+      }
+    } else if (ctrl && e.key.toLowerCase() === 'v') {
+      if (clipboardIds.length === 0) {
+        toast("Presse-papiers vide : copiez d'abord avec Ctrl+C.", 'error');
+      } else {
+        app.beginHistoryBatch();
+        try {
+          for (const id of clipboardIds) {
+            const o = app.objects.get(id);
+            if (o) duplicateObject(app, o);
+          }
+        } finally {
+          app.endHistoryBatch();
+        }
+        app.pushHistory('Collage');
+        app.ui?.refreshProperties();
+      }
+    } else if (ctrl && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      app.setSelection(Array.from(app.objects.keys()));
+      if (app.objects.size > 0) toast('Tout est sélectionné (violet = un objet, vert = plusieurs).', 'info');
     } else if (e.key === '[' || e.key === ']') {
       const f = e.key === '[' ? 0.85 : 1.18;
       sculpt.settings.size = Math.min(1.5, Math.max(0.05, sculpt.settings.size * f));
@@ -1624,6 +1711,11 @@ export function registerPointerTools(app: App, sculptEngine: SculptEngineRef): v
   app.pointerDownHandlers.push((info) => {
     if (app.mode !== 'construction') return false;
     if (app.submode === 'sculpter') return sculptEngine.beginStroke(info);
+    if (app.activeTool === 'editPoints') {
+      const eo = editingObject();
+      if (eo && !app.selection.includes(eo.id)) exitEditPoints();
+      return handleEditDown(app, info);
+    }
     if (app.activeTool !== 'extrude') return false;
     const { hits } = app.raycastFromEvent(info.event);
     for (const hit of hits) {
@@ -1668,6 +1760,7 @@ export function registerPointerTools(app: App, sculptEngine: SculptEngineRef): v
       return true;
     }
     if (app.mode === 'construction' && app.submode === 'sculpter') return sculptEngine.moveStroke(info);
+    if (app.mode === 'construction' && handleEditMove(app, info)) return true;
     if (extrudeSession) {
       const { raycaster } = app.raycastFromEvent(info.event);
       const p = new THREE.Vector3();
@@ -1693,6 +1786,7 @@ export function registerPointerTools(app: App, sculptEngine: SculptEngineRef): v
       return false;
     }
     if (app.mode === 'construction' && app.submode === 'sculpter') return sculptEngine.endStroke();
+    if (app.mode === 'construction' && handleEditUp(app)) return true;
     if (extrudeSession) {
       const s = extrudeSession;
       extrudeSession = null;

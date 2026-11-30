@@ -43,11 +43,29 @@ modes filaire/solide/matériaux/rendu, historique illimité (Ctrl+Z/Ctrl+Y).
 | Touche | Action |
 |---|---|
 | `G` / `R` / `S` | Déplacer / Tourner / Redimensionner |
+| `F` | Centrer la caméra sur la sélection |
+| `Ctrl+C` / `Ctrl+V` | Copier / Coller la sélection |
+| `Ctrl+A` | Tout sélectionner |
 | `Ctrl+D` | Dupliquer la sélection |
 | `Suppr` | Supprimer la sélection |
+| `[` / `]` | Réduire / Agrandir le pinceau de sculpture |
 | `Ctrl+Z` / `Ctrl+Y` | Annuler / Rétablir |
 | `Ctrl+S` | Enregistrer |
 | `Échap` | Fermer une fenêtre / désélectionner |
+
+## Mode Points (édition de maillage)
+
+Dans **Construire**, sélectionnez un objet puis cliquez **Points** : les sommets apparaissent.
+Cliquez un point pour le choisir (**Maj+clic** pour en garder plusieurs), tirez pour le déplacer.
+Combiné avec **Étirer** (extrusion de faces) et **Ajouter des détails**, on peut passer d'un
+simple carré à une forme complète, puis passer en **Sculpter** pour finir.
+
+## Squelette manuel
+
+En mode **Animation**, bouton **Squelette** : crée un premier os sur l'objet. Cliquez sur le
+losange, **Ajouter un os enfant** à droite pour construire votre squelette, puis cliquez
+**1. Préparer** : le squelette est fusionné avec la peau (poids calculés) et l'objet devient animable.
+Pendant la sculpture, la caméra ne bouge plus quand le pinceau touche l'objet.
 
 ---
 

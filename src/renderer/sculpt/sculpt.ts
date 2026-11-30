@@ -285,6 +285,7 @@ export class SculptEngine {
       if (!geo.attributes['normal']) geo.computeVertexNormals();
       if (geo.attributes['position'].count < 400) {
         this.showToast('Impossible de préparer cette surface pour la sculpture.', 'error');
+        this.app.controls.enabled = true;
         return true;
       }
       mesh.geometry = geo;
@@ -298,7 +299,11 @@ export class SculptEngine {
     this.target = mesh;
     this.stroking = true;
     this.lastStamp.set(1e9, 1e9, 1e9);
-    this.stamp(mesh, (this.app.raycastFromEvent(info.event).hits[0] as THREE.Intersection).point, info);
+    this.app.controls.enabled = false;
+    const hitsNow = this.app.raycastFromEvent(info.event);
+    if (hitsNow.hits.length > 0) {
+      this.stamp(mesh, hitsNow.hits[0].point, info);
+    }
     return true;
   }
 
@@ -327,6 +332,7 @@ export class SculptEngine {
     this.stroking = false;
     this.target = null;
     this.lastStamp.set(1e9, 1e9, 1e9);
+    this.app.controls.enabled = true;
     return true;
   }
 

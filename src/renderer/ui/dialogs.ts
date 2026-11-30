@@ -54,6 +54,15 @@ window.addEventListener('nova-toast', (e) => {
   toast(detail.msg, detail.type || 'error');
 });
 
+window.addEventListener('error', (e) => {
+  toast('Erreur interne : ' + (e.message || 'inconnue'), 'error');
+});
+
+window.addEventListener('unhandledrejection', (e) => {
+  const reason = e.reason instanceof Error ? e.reason.message : String(e.reason ?? 'inconnue');
+  toast('Erreur interne : ' + reason, 'error');
+});
+
 export function confirmDialog(title: string, text: string, okLabel: string, onOk: () => void): void {
   const content = el('div', {},
     el('h2', {}, title),

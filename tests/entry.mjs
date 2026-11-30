@@ -14,6 +14,8 @@ import { generateTwoPoseClip } from '../src/renderer/animation/easy';
 import { Evaluator, Brush, SUBTRACTION, ADDITION } from 'three-bvh-csg';
 import { sculptStamp, buildAdjacency, prepareGeometryForSculpt } from '../src/renderer/sculpt/sculpt';
 import { createTemplate, TEMPLATES } from '../src/renderer/build/templates';
+import { createManualSkeleton, addBone } from '../src/renderer/animation/rig';
+import { enterEditPoints, exitEditPoints, isEditingPoints } from '../src/renderer/build/editpoints';
 
 let passed = 0;
 function check(name, fn) {
@@ -221,6 +223,40 @@ check('modèles : épée fusionnée en un objet, voiture en pièces séparées',
     const g = o.mesh.geometry;
     assert.ok(g.attributes.position && g.attributes.position.count > 0, 'géométrie valide pour ' + o.name);
   }
+});
+
+check('squelette manuel : créé sur un objet, os enfant ajouté, prêt à fusionner', () => {
+  const overlay = new THREE.Group();
+  const objects = new Map();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  const obj = { id: 'x1', name: 'Cube', kind: 'editable', root: new THREE.Group(), mesh, params: null, materialId: 'standard', visible: true };
+  objects.set(obj.id, obj);
+  const appMock = {
+    overlayRoot: overlay, objects, selection: [obj.id], markDirty: () => {},
+    getSelectedObject: () => obj
+  };
+  assert.ok(createManualSkeleton(appMock, obj), 'squelette créé');
+  assert.ok(obj.skeletonRig, 'rig présent');
+  assert.equal(obj.skeletonRig.bones.length, 1, '1 os de départ');
+  assert.ok(obj.skeletonRig.helper.visible, 'squelette visible');
+  const child = addBone(appMock, obj.skeletonRig.rootBone, 'Os');
+  assert.ok(child, 'os enfant ajouté');
+  assert.equal(obj.skeletonRig.bones.length, 2, '2 os maintenant');
+  obj.skeletonRig.dispose();
+});
+
+check('mode Points : entrée, sommets soudés, sortie propre', () => {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  const obj = { id: 'x2', name: 'Cube 2', kind: 'primitive', root: new THREE.Group(), mesh, params: null, materialId: 'standard', visible: true };
+  const appMock = { markDirty: () => {} };
+  assert.ok(enterEditPoints(appMock, obj), 'entrée en mode Points');
+  assert.ok(isEditingPoints());
+  assert.equal(mesh.geometry.attributes.position.count, 8, 'sommets soudés : 8');
+  assert.equal(obj.kind, 'editable', 'objet devenu éditable');
+  assert.ok(mesh.children.some((c) => c.isPoints), 'visualisation des points présente');
+  exitEditPoints();
+  assert.ok(!isEditingPoints(), 'sortie propre');
+  assert.ok(!mesh.children.some((c) => c.isPoints), 'points retirés du maillage');
 });
 
 check('sculpture : préparation automatique d’un cube non-indexé', () => {

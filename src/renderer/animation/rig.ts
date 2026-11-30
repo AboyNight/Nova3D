@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { App, NObject } from '../core/app';
-import { buildHumanoidSkeleton, buildSimpleVerticalSkeleton, serializeSkeleton } from '../skeleton/skeleton';
+import { buildHumanoidSkeleton, buildSimpleVerticalSkeleton, serializeSkeleton, makeRig } from '../skeleton/skeleton';
 import { computeAutoWeights, paintWeightsRegion, smoothSkinWeights, type BoneSegment } from '../skeleton/skinning';
 import type { SkeletonRig } from '../core/types';
 
@@ -31,7 +31,7 @@ export async function prepareForAnimation(app: App, obj: NObject, onProgress: Pr
   let rig: SkeletonRig;
   let segments: BoneSegment[];
 
-  if (obj.kind === 'character' && obj.skeletonRig) {
+  if (obj.skeletonRig) {
     rig = obj.skeletonRig;
     rig.rootBone.updateWorldMatrix(true, true);
     segments = [];
@@ -68,7 +68,8 @@ export async function prepareForAnimation(app: App, obj: NObject, onProgress: Pr
   await sleep();
 
   if (!(obj.mesh instanceof THREE.SkinnedMesh)) {
-    const skinned = new THREE.SkinnedMesh(geo, (mesh.material as THREE.Material).clone());
+    const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const skinned = new THREE.SkinnedMesh(geo, srcMat.clone());
     skinned.name = mesh.name || obj.name;
     skinned.castShadow = true;
     skinned.receiveShadow = true;
@@ -91,6 +92,7 @@ export async function prepareForAnimation(app: App, obj: NObject, onProgress: Pr
     skinnedMesh.skeleton.dispose();
   }
   skinnedMesh.add(rig.rootBone);
+  skinnedMesh.updateMatrixWorld(true);
   skinnedMesh.bind(new THREE.Skeleton(rig.bones));
 
   rig.helper.visible = true;
@@ -108,6 +110,27 @@ export async function prepareForAnimation(app: App, obj: NObject, onProgress: Pr
       ? 'Le personnage est prêt : squelette humanoïde et skinning calculés.'
       : 'Le modèle est prêt : squelette automatique et influences calculées.'
   };
+}
+
+export function createManualSkeleton(app: App, obj: NObject): boolean {
+  if (!obj.mesh) return false;
+  if (obj.skeletonRig) return false;
+  const geo = obj.mesh.geometry;
+  geo.computeBoundingBox();
+  const center = geo.boundingBox!.getCenter(new THREE.Vector3());
+  const root = new THREE.Bone();
+  root.name = 'Os 1';
+  root.position.copy(center);
+  const bones = [root];
+  const rig = makeRig(root, bones);
+  app.overlayRoot.add(rig.helper);
+  const rigExt = rig as SkeletonRig & { proxyGroup?: THREE.Object3D; setProxiesVisible?: (v: boolean) => void };
+  if (rigExt.proxyGroup) app.overlayRoot.add(rigExt.proxyGroup);
+  obj.skeletonRig = rig;
+  rig.helper.visible = true;
+  rigExt.setProxiesVisible?.(true);
+  app.markDirty();
+  return true;
 }
 
 function detectHumanoid(geo: THREE.BufferGeometry): boolean {
